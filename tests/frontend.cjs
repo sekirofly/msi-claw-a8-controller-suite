@@ -169,13 +169,16 @@ for(const language of ['zh-CN','en-US']) test(`quick panel scope and rumble orde
       await act(async()=>{await disable.props.onClick();await new Promise(r=>setTimeout(r,10))});
       assert.deepEqual(calls.filter(x=>x[0]==='set_management').at(-1),['set_management',false]);
       assert.match(JSON.stringify(settings.toJSON()),language==='zh-CN'?/启用管理/:/Enable management/);
-      const maintenanceLabels=language==='zh-CN'?['修复插件与手柄','清除配置并重新安装','干净卸载']:['Repair plugin and controller','Clear configurations and reinstall','Clean uninstall'];
+      const maintenanceLabels=language==='zh-CN'?['修复手柄','清除配置并重新安装','干净卸载']:['Repair controller','Clear configurations and reinstall','Clean uninstall'];
       const maintenanceButtons=()=>settings.root.findAllByType('ButtonItem').filter(x=>maintenanceLabels.includes(x.props.children));
       assert.equal(maintenanceButtons().length,3);
       await act(async()=>{maintenanceButtons()[0].props.onClick();await new Promise(r=>setTimeout(r,10))});
+      assert.deepEqual(calls.filter(x=>x[0]==='repair_controller'),[['repair_controller']]);
+      assert.match(JSON.stringify(settings.toJSON()),language==='zh-CN'?/手柄修复完成/:/Controller repair complete/);
+      await act(async()=>{maintenanceButtons()[1].props.onClick();await new Promise(r=>setTimeout(r,10))});
       assert.ok(maintenanceButtons().every(x=>!x.props.disabled),'submission failure allows retry');
       failMaintenance=false;
-      await act(async()=>{maintenanceButtons()[0].props.onClick();await new Promise(r=>setTimeout(r,10))});
+      await act(async()=>{maintenanceButtons()[1].props.onClick();await new Promise(r=>setTimeout(r,10))});
       assert.ok(maintenanceButtons().every(x=>x.props.disabled));
       assert.match(JSON.stringify(settings.toJSON()),language==='zh-CN'?/正在维护，请等待 Decky 自动重启/:/Maintenance in progress/);
       // Management moved to maintenance; the device page keeps only hardware controls.
