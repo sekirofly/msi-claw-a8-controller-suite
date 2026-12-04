@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 import threading
-from unittest.mock import patch
-from backend.config import Store
+from unittest.mock import Mock, patch
+from backend.config import Store, SuiteError
 from main import Plugin
 
 
@@ -84,6 +84,48 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         discover.assert_called_once()
         state.assert_called_once_with(identity)
         self.assertTrue(result['consistent'])
+
+    async def test_repair_restarts_inputplumber_once_for_missing_back_buttons(self):
+        old = {'path': 'old-hid', 'usb': 'internal'}
+        new = {'path': 'new-hid', 'usb': 'internal'}
+        self.plugin.hardware = Mock()
+        self.plugin.hardware.discover.side_effect = [old, old, SuiteError('device_missing'), new]
+        self.plugin.game = '42'
+        self.plugin.store.save('42', 'Game', {'M2': ['B']}, True, 0)
+        reconcile = Mock(side_effect=[SuiteError('source_unavailable')] * 3 +
+                         [SuiteError('composite_missing'), None])
+        self.plugin.ip = SimpleNamespace(enabled=True, restore_pending=False, ready=True, reconcile=reconcile)
+        with patch('main.time.sleep'), patch('main.subprocess.run') as restart:
+            result = await self.plugin.repair_controller()
+        self.assertEqual(result, {'ok': True, 'data': True})
+        self.plugin.hardware.reset_controller.assert_called_once_with()
+        restart.assert_called_once()
+        self.assertEqual(restart.call_args.args[0], ['systemctl', 'restart', 'inputplumber.service'])
+        self.assertEqual(reconcile.call_count, 5)
+        self.assertTrue(all(call.args == ({'M2': ['B']},) for call in reconcile.call_args_list))
+        self.assertEqual(self.plugin.applied, '42')
+
+    async def test_repair_keeps_management_disabled(self):
+        self.plugin.hardware = Mock()
+        self.plugin.hardware.discover.side_effect = [{'path': path, 'usb': 'internal'} for path in ('old', 'new')]
+        self.plugin.ip = SimpleNamespace(enabled=False, restore_pending=False, ready=False, reconcile=Mock())
+        with patch('main.subprocess.run') as restart:
+            result = await self.plugin.repair_controller()
+        self.assertTrue(result['ok'], result)
+        restart.assert_not_called()
+        self.assertFalse(self.plugin.ip.enabled)
+        self.assertIsNone(self.plugin.applied)
+
+    async def test_repair_does_not_retry_or_restart_for_ambiguous_device(self):
+        self.plugin.hardware = Mock()
+        self.plugin.hardware.discover.side_effect = [{'path': path, 'usb': 'internal'} for path in ('old', 'new')]
+        reconcile = Mock(side_effect=SuiteError('composite_ambiguous'))
+        self.plugin.ip = SimpleNamespace(enabled=True, restore_pending=False, ready=True, reconcile=reconcile)
+        with patch('main.subprocess.run') as restart:
+            result = await self.plugin.repair_controller()
+        self.assertEqual(result, {'ok': False, 'error': 'composite_ambiguous'})
+        restart.assert_not_called()
+        reconcile.assert_called_once()
 
     async def test_identical_game_reports_do_not_reapply(self):
         await self.plugin.report_game('1', 'One')

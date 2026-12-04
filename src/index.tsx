@@ -5,7 +5,7 @@ import {callable, definePlugin, routerHook} from '@decky/api';
 
 import {monitorGame} from './game-monitor';
 
-const VERSION = '0.1.8';
+const VERSION = '0.1.9';
 const route = '/msi-claw-a8-controller-suite';
 const t = (zh: string, en: string) => /^zh(?:[-_]|$)/i.test(navigator.language) ? zh : en;
 type Rules = Record<string, string[]>;
@@ -35,6 +35,7 @@ const deleteConfig = callable<[string, number], Result<State>>('delete_config');
 const setHardware = callable<[string | null, number | null, number | null], Result<State['hardware']>>('set_hardware');
 const testRumble = callable<[], Result<boolean>>('test_rumble');
 const manage = callable<[boolean], Result<State>>('set_management');
+const repairController = callable<[], Result<boolean>>('repair_controller');
 const maintenance = callable<[string, string?], Result<boolean>>('maintenance');
 const reportGame = callable<[string | null, string], Result<unknown>>('report_game');
 type UpdateInfo = {current: string; latest: string; available: boolean};
@@ -74,6 +75,7 @@ function errorText(code?: string): string {
     not_a8:['未确认是 A8 主机','This device could not be verified as an A8'],
     device_missing:['未找到已确认的内置控制接口','Verified embedded controls were not found'],
     device_ambiguous:['设备不唯一，已停止操作','Ambiguous device; operation blocked'],
+    composite_missing:['InputPlumber 尚未识别内置手柄','InputPlumber has not detected the embedded controller'],
     composite_ambiguous:['无法唯一确认内置 InputPlumber 设备','Cannot uniquely identify the embedded InputPlumber device'],
     system_defaults_unavailable:['无法读取本机 A8 系统默认配置，未猜测替代配置；请运行诊断','Installed A8 system defaults are unavailable; run diagnostics'],
     interface_unavailable:['接口不可用，请查看诊断','Interface unavailable; check diagnostics'],
@@ -84,6 +86,9 @@ function errorText(code?: string): string {
     rumble_unavailable:['内置手柄未提供可确认的震动测试接口','Verified embedded rumble test interface unavailable'],
     config_corrupt:['配置文件无法读取，未覆盖原文件','Configuration unreadable; original file was not overwritten'],
     test_busy:['测试进行中，请稍候','Test in progress; please wait'],
+    reset_unavailable:['内置手柄未提供软件重置接口','Software reset is unavailable for the embedded controller'],
+    controller_reconnect_timeout:['等待内置手柄重新连接超时','Timed out waiting for the embedded controller to reconnect'],
+    inputplumber_restart_failed:['无法重新启动 InputPlumber，请查看诊断','Could not restart InputPlumber; check diagnostics'],
     readback_failed:['读取结果与请求不符，请检查设备','Read-back mismatch; check the device'],
     maintenance_pending:['维护已安排，Decky 将重启；若未完成请检查维护日志或重新加载 Decky。','Maintenance scheduled; Decky will restart. If it does not complete, check the maintenance journal or reload Decky.'],
     nonstandard_install:['安装位置异常，请使用终端维护命令。','Nonstandard installation; use the terminal maintenance command.'],
@@ -452,9 +457,19 @@ function Settings({page}:{page:'configs'|'hardware'|'about'}) {
   const updateState=useUpdateStatus();
   const [maintenancePending,setMaintenancePending]=useState(false);
   const [maintenanceError,setMaintenanceError]=useState('');
+  const [repairStatus,setRepairStatus]=useState<'running'|'done'>();
+  async function repair() {
+    setRepairStatus('running');setMaintenanceError('');
+    await c.run(async()=>{
+      await enqueue(repairController);
+      setRepairStatus('done');
+      stateListeners.forEach(fn=>fn());
+    });
+    setRepairStatus(status=>status==='running'?undefined:status);
+  }
   async function startMaintenance(action:string) {
     if(maintenancePending)return;
-    setMaintenancePending(true);setMaintenanceError('');
+    setMaintenancePending(true);setMaintenanceError('');setRepairStatus(undefined);
     try {await flushRumble();await enqueue(()=>maintenance(action));}
     catch(e){setMaintenancePending(false);setMaintenanceError(String(e));}
   }
@@ -508,16 +523,22 @@ function Settings({page}:{page:'configs'|'hardware'|'about'}) {
         }}>{s.managed?t('恢复系统默认并停用','Restore system defaults and disable'):t('启用管理','Enable management')}</ButtonItem></PanelSectionRow>
       </PanelSection>
       <PanelSection title={t('安装与维护','Installation and maintenance')}>
-        {row(t('震动消失时，先用“修复插件与手柄”软件重置手柄，再重启掌机；若仍未恢复，再参考 MSI 官方说明手动重置 EC。','If rumble stops working, use Repair plugin and controller to reset the controller, then reboot the handheld. If the issue persists, follow MSI’s official instructions for a manual EC reset.'))}
+        {row(t('震动消失时，先用“修复手柄”。手柄恢复连接后，请测试震动。','If rumble stops working, use Repair controller. Test rumble after the controller reconnects.'))}
+        {repairStatus==='running'&&row(t('正在修复，请等待手柄重新连接并应用配置。','Repair in progress. Wait for the controller to reconnect and settings to apply.'))}
+        {repairStatus==='done'&&row(t('手柄修复完成，请测试震动。','Controller repair complete. Test rumble to confirm.'))}
         {maintenancePending&&row(t('正在维护，请等待 Decky 自动重启，暂时不要操作。','Maintenance in progress. Wait for Decky to restart; avoid operating the plugin.'))}
         {maintenanceError&&row(maintenanceError)}
-        {(['install','reinstall','uninstall'] as const).map(action=><PanelSectionRow key={action}><ButtonItem layout="below" disabled={c.busy||maintenancePending||updateState.updating} onClick={()=>confirm(
-          action==='uninstall'?t('干净卸载插件','Clean uninstall'):action==='reinstall'?t('清除配置并重新安装','Clear configurations and reinstall'):t('修复插件与手柄','Repair plugin and controller'),
+        <PanelSectionRow><ButtonItem layout="below" disabled={c.busy||maintenancePending||updateState.updating} onClick={()=>confirm(
+          t('修复手柄？','Repair controller?'),
+          t('软件重置内置手柄并重新应用配置。手柄可能短暂断开，背键模式和震动强度可能回到设备默认值。','Reset the internal controller and reapply settings. Controllers may briefly disconnect. Back-button mode and rumble strengths may return to device defaults.'),
+          ()=>void repair())}>{t('修复手柄','Repair controller')}</ButtonItem></PanelSectionRow>
+        {(['reinstall','uninstall'] as const).map(action=><PanelSectionRow key={action}><ButtonItem layout="below" disabled={c.busy||maintenancePending||updateState.updating} onClick={()=>confirm(
+          action==='uninstall'?t('干净卸载插件','Clean uninstall'):t('清除配置并重新安装','Clear configurations and reinstall'),
           action==='uninstall'?t('卸载前恢复系统默认。确认后请等待 Decky 自动重启。','Restore system defaults before removal. After confirming, wait for Decky to restart.'):
-            (action==='reinstall'?t('将删除默认按键和全部游戏专用方案。','Deletes default mappings and all game-specific configurations.'):t('保留全部按键方案，重新安装当前版本。','Retains all mappings and reinstalls the current version.'))+' '+
+            t('将删除默认按键和全部游戏专用方案。','Deletes default mappings and all game-specific configurations.')+' '+
             t('随后软件重置内置手柄，背键模式和震动强度可能回到设备默认值。Decky 自动重启后，请保存工作并重启掌机，完成手柄恢复。','Then reset the internal controller; hardware mode and rumble strengths may return to device defaults. After Decky restarts, save work and reboot the handheld to complete recovery.'),
           ()=>void startMaintenance(action))}>
-          {action==='uninstall'?t('干净卸载','Clean uninstall'):action==='reinstall'?t('清除配置并重新安装','Clear configurations and reinstall'):t('修复插件与手柄','Repair plugin and controller')}
+          {action==='uninstall'?t('干净卸载','Clean uninstall'):t('清除配置并重新安装','Clear configurations and reinstall')}
         </ButtonItem></PanelSectionRow>)}
       </PanelSection>
       <PanelSection title={t('诊断信息','Diagnostics')}>

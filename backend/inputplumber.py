@@ -43,8 +43,11 @@ class Bus:
         return result['data'][0] if result and result.get('data') else None
 
     def paths(self):
-        result = subprocess.run(['busctl', '--system', '--timeout=3', '--list', 'tree', SERVICE],
-                                capture_output=True, text=True, timeout=5, check=True)
+        try:
+            result = subprocess.run(['busctl', '--system', '--timeout=3', '--list', 'tree', SERVICE],
+                                    capture_output=True, text=True, timeout=5, check=True)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
+            raise SuiteError('interface_unavailable') from exc
         return [s.strip() for s in result.stdout.splitlines()
                 if s.strip().startswith(ROOT + '/CompositeDevice') and '/' not in s.strip()[len(ROOT)+1:]]
 
@@ -108,6 +111,8 @@ class InputPlumber:
                         else:
                             raise SuiteError('mixed_device')
                 matches.append(path)
+        if not matches:
+            raise SuiteError('composite_missing')
         if len(matches) != 1:
             raise SuiteError('composite_ambiguous')
         return matches[0], identity['usb']

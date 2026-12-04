@@ -5,6 +5,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import subprocess
 import sys
 import threading
 import time
@@ -242,6 +243,69 @@ class Plugin:
             return self.status()
         return await self.operation(change, 'set_management')
 
+    async def repair_controller(self):
+        transient = {'composite_missing', 'interface_unavailable', 'source_unavailable'}
+
+        def check_running():
+            if self.stopping.is_set():
+                raise SuiteError('repair_interrupted')
+
+        def retry_apply(attempts):
+            for attempt in range(attempts):
+                check_running()
+                self.apply_selected()
+                if self.apply_error not in transient:
+                    return
+                if attempt + 1 < attempts:
+                    time.sleep(.5)
+
+        def repair():
+            check_running()
+            if self.rumble_test['state'] == 'running':
+                raise SuiteError('test_busy')
+            previous = self.hardware.discover()
+            self.hardware.reset_controller()
+            self.ip.ready = False
+            self.applied = None
+            self.apply_error = 'controller_reconnect_timeout' if self.ip.enabled or self.ip.restore_pending else None
+            self.rumble_test = {'state': 'idle', 'code': '', 'detail': ''}
+
+            # Ignore the old HID instance even if it is still visible just
+            # after the reset. The new instance must be at the same USB port.
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                check_running()
+                try:
+                    current = self.hardware.discover()
+                except SuiteError as exc:
+                    if str(exc) != 'device_missing':
+                        raise
+                else:
+                    if current['usb'] != previous['usb']:
+                        raise SuiteError('device_changed')
+                    if current['path'] != previous['path']:
+                        break
+                time.sleep(.25)
+            else:
+                raise SuiteError('controller_reconnect_timeout')
+
+            retry_apply(3)
+            if self.apply_error in transient:
+                check_running()
+                # A hotplug can leave the A8 composite missing its back
+                # buttons. Restart the service at most once per repair.
+                try:
+                    subprocess.run(['systemctl', 'restart', 'inputplumber.service'],
+                                   check=True, capture_output=True, text=True, timeout=12)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    raise SuiteError('inputplumber_restart_failed') from exc
+                retry_apply(5)
+            if self.apply_error:
+                raise SuiteError(self.apply_error)
+            return True
+
+        return await self.operation(repair, 'repair_controller')
+
     async def _main(self):
         # One-shot activation at plugin load. InputPlumber can start after Decky,
         # so retry for a bounded time (about 40 s) and then stop: later recovery
@@ -279,7 +343,6 @@ class Plugin:
             if action not in ('install', 'reinstall', 'uninstall', 'update'):
                 raise SuiteError('invalid_rules')
             import shutil
-            import subprocess
             import tempfile
             import importlib.util
             root = Path(__file__).resolve().parent

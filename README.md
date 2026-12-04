@@ -25,7 +25,7 @@ Simulated previews rendered from the plugin's UI components with sample data. St
 - **Default and per-game configurations:** keep a shared default layout, create custom layouts for individual games, and copy mappings between configurations.
 - **Rumble adjustment and testing:** adjust left and right rumble strengths separately and send a short test pulse to the built-in controller. Changes save automatically and apply across games.
 - **Back-button hardware modes:** switch between Macro, Combination and Disabled. Macro is recommended on SteamOS; Combination provides back-button shortcuts on Windows.
-- **Rumble repair:** use Repair plugin and controller to reinstall the plugin and software-reset the built-in controller while keeping your mappings. Reboot the handheld afterward to complete recovery.
+- **Rumble repair:** use Repair controller to software-reset the built-in controller and automatically reapply the active mappings. This runs offline without reinstalling the plugin or rebooting the handheld.
 - **Update checks and one-click updates:** manually check for the latest stable release from the home panel or Maintenance & About, then confirm an update in place. Updates preserve configurations, restart Decky and do not reset the controller. There are no background update checks.
 
 Management is enabled on first install. Restore system defaults and disable returns the built-in controller to the system's default configuration and keeps management disabled until you enable it again. External controllers are unaffected.
@@ -80,17 +80,19 @@ sha256sum -c msi-claw-a8-controller-suite.zip.sha256
 
 </details>
 
-This is Decky's built-in local installation path; no separate package is needed. The in-plugin Repair plugin and controller and Clear configurations and reinstall actions still download a release over the network.
+This is Decky's built-in local installation path; no separate package is needed. Clear configurations and reinstall downloads a release over the network.
 
 ## Maintenance and removal
 
 | Action | Mappings | Controller |
 | --- | --- | --- |
-| Repair plugin and controller | Retain | Reinstall files and software-reset the internal controller |
+| Repair controller | Retain | Software-reset the internal controller and reapply the active mappings if management is enabled |
 | Clear configurations and reinstall | Delete default and all game configurations | Reinstall files and software-reset the controller |
 | Clean uninstall | Delete | Restore system defaults, then remove plugin |
 
-After confirming, wait for Decky to restart. The first two actions also require a **full handheld reboot**. Hardware mode and rumble strengths are not backed up/reapplied and may return to device defaults.
+For Repair controller, wait for the controller to reconnect and then test rumble. If InputPlumber still cannot see the required inputs, the plugin restarts that service once and retries applying the mappings. Controllers may briefly disconnect. Hardware mode and rumble strengths may return to device defaults after a software reset.
+
+For reinstall or uninstall, wait for Decky to restart. Reinstall also requires a **full handheld reboot**.
 
 Terminal alternatives (`reinstall` clears mappings but retains the management choice):
 
@@ -107,7 +109,7 @@ Failed uninstall restoration preserves the installation. `--skip-restore` explic
 
 ## Troubleshooting
 
-Inspect diagnostics and retry messages in Maintenance. For lost rumble, repair the plugin/controller and reboot. If ineffective, follow [MSI's EC reset instructions](https://www.msi.com/support/technical_details/HH_EC_Reset). Software controller reset is not established as equivalent to a full EC reset.
+Inspect diagnostics and retry messages in Maintenance. For lost rumble, use Repair controller, then test rumble. If rumble still fails, follow [MSI's EC reset instructions](https://www.msi.com/support/technical_details/HH_EC_Reset).
 
 ```sh
 sudo bash ~/homebrew/plugins/msi-claw-a8-controller-suite/diagnostics.sh
