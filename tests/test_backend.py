@@ -77,7 +77,7 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
     async def test_status_reuses_one_fresh_hardware_discovery(self):
         identity = {'usb': 'internal', 'events': []}
         self.plugin.ip = SimpleNamespace(enabled=True, ready=True, restore_pending=False,
-                                         expected_targets=['xbox-elite'], status=lambda found: {'targets':['xbox-elite']})
+                                         expected_targets=['deck-uhid'], status=lambda found: {'targets':['deck-uhid']})
         with patch.object(self.plugin.hardware, 'discover', return_value=identity) as discover, \
              patch.object(self.plugin.hardware, 'state', return_value={'mode':'macro'}) as state:
             result = Plugin.status(self.plugin)

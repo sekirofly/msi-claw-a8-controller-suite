@@ -8,9 +8,9 @@ DATA_DIRS = (Path('/usr/local/share/inputplumber'), Path('/usr/share/inputplumbe
 DEVICE_FILE = '50-msi_claw_a8_bz2e.yaml'
 
 
-def system_defaults():
+def system_defaults(root=None):
     import yaml
-    root = next((p for p in DATA_DIRS if p.is_dir()), DATA_DIRS[-1])
+    root = root or next((p for p in DATA_DIRS if p.is_dir()), DATA_DIRS[-1])
     try:
         profile = yaml.safe_load((root / 'profiles/default.yaml').read_text())
         device = yaml.safe_load((root / 'devices' / DEVICE_FILE).read_text())

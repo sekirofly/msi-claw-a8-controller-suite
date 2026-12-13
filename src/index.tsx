@@ -5,7 +5,7 @@ import {callable, definePlugin, routerHook} from '@decky/api';
 
 import {monitorGame} from './game-monitor';
 
-const VERSION = '0.1.9';
+const VERSION = '1.0.0';
 const route = '/msi-claw-a8-controller-suite';
 const t = (zh: string, en: string) => /^zh(?:[-_]|$)/i.test(navigator.language) ? zh : en;
 type Rules = Record<string, string[]>;
@@ -16,7 +16,9 @@ type State = {config: Config; game: string | null; game_name: string; game_known
   pid?: number; started?: string;
   rumble_test?: {state: string; code?: string; detail?: string};
   hardware?: {mode: string; left: number; right: number};
-  hardware_error?: string; inputplumber_error?: string; inputplumber?: {sources: string[]; profile: string; targets: string[]}; can_test: boolean};
+  hardware_error?: string; inputplumber_error?: string; inputplumber?: {
+    sources: string[]; profile: string; targets: string[]; capabilities?: string[]; version?: string | null; provider?: 'plugin' | 'system' | 'external' | 'fallback';
+  }; can_test: boolean};
 type Result<T> = {ok: boolean; data: T; error?: string};
 const fetchState = callable<[], Result<State>>('get_state');
 let stateRead: Promise<Result<State>>|undefined;
@@ -79,6 +81,7 @@ function errorText(code?: string): string {
     composite_ambiguous:['无法唯一确认内置 InputPlumber 设备','Cannot uniquely identify the embedded InputPlumber device'],
     system_defaults_unavailable:['无法读取本机 A8 系统默认配置，未猜测替代配置；请运行诊断','Installed A8 system defaults are unavailable; run diagnostics'],
     interface_unavailable:['接口不可用，请查看诊断','Interface unavailable; check diagnostics'],
+    deck_target_unavailable:['当前 InputPlumber 未提供 Steam Deck 手柄输出','Steam Deck controller output is unavailable in this InputPlumber build'],
     yaml_missing:['需要系统 Python PyYAML','System Python PyYAML is required'],
     external_change:['手柄配置发生变化，请检查冲突后重试','Controller configuration changed. Check for conflicts and retry'],
     stale_edit:['配置已被修改，请重新打开编辑页','Configuration changed; reopen the editor'],
@@ -495,6 +498,12 @@ function Settings({page}:{page:'configs'|'hardware'|'about'}) {
     </>}
     {page==='hardware'&&<>
       <PanelSection>{row(t('本页设置对所有游戏生效。','Settings on this page apply to all games.'))}</PanelSection>
+      {s.managed&&<PanelSection title={t('陀螺仪','Gyroscope')}>
+        {row(t('Steam Deck 手柄输出自带陀螺仪数据。可在 Steam Input 的游戏布局里设置瞄准方式和激活键。','Steam Deck controller output includes gyro data. Set aiming behavior and activation in the game’s Steam Input layout.'))}
+        {s.inputplumber?.capabilities&&!s.inputplumber.capabilities.includes('Gyroscope:Center')
+          &&row(t('InputPlumber 当前未报告内置陀螺仪。','InputPlumber does not currently report the built-in gyroscope.'))}
+        {s.inputplumber?.provider==='fallback'&&row(t('未能切换 InputPlumber，体感可能异常。请查看诊断信息。','Could not switch InputPlumber. Gyro may be inaccurate. Check diagnostics.'))}
+      </PanelSection>}
       <PanelSection title={t('背键硬件模式','Back-button hardware mode')}>
         {row(t('SteamOS 下通常保持 Macro 即可。','On SteamOS, normally keep Macro selected.'))}
         {MODES.map(mode=><PanelSectionRow key={mode.key}><ButtonItem layout="below" description={t(mode.detailZh,mode.detailEn)} disabled={c.busy||!s.hardware}
@@ -510,9 +519,11 @@ function Settings({page}:{page:'configs'|'hardware'|'about'}) {
       <UpdatePanel disabled={maintenancePending||c.busy}/>
       <PanelSection title={t('插件管理','Plugin management')}>
         {row(s.managed
-          ? t('管理已启用 · Xbox Elite','Management enabled · Xbox Elite')
+          ? s.consistent
+            ? t('管理已启用 · Steam Deck 手柄','Management enabled · Steam Deck controller')
+            : t('管理已启用','Management enabled')
           : t('管理已停用','Management disabled'))}
-        {row(t('仅管理 A8 内置手柄，不影响外接手柄。','Only the embedded A8 controller is managed; external controllers are unaffected.'))}
+        {row(t('映射仅适用于 A8 内置手柄。切换 InputPlumber 时，手柄可能短暂断开。','Mappings apply only to the A8. Switching InputPlumber may briefly disconnect controllers.'))}
         {s.inputplumber_error&&row(errorText(s.inputplumber_error))}
         {s.managed&&s.consistent===false&&row(t('检测到手柄的实际输出与套件期望不一致（可能被外部重置）。点“重试”重新应用，不会自动改写。','The controller output differs from what this suite expects, possibly after an external reset. Use Retry to re-apply; nothing is rewritten automatically.'))}
         <PanelSectionRow><ButtonItem layout="below" disabled={c.busy} onClick={()=>{
@@ -542,6 +553,10 @@ function Settings({page}:{page:'configs'|'hardware'|'about'}) {
         </ButtonItem></PanelSectionRow>)}
       </PanelSection>
       <PanelSection title={t('诊断信息','Diagnostics')}>
+        {s.inputplumber?.version&&row('InputPlumber '+s.inputplumber.version+' · '+(
+          s.inputplumber.provider==='plugin'?t('插件提供','Bundled'):
+          s.inputplumber.provider==='system'?t('系统提供','System'):
+          s.inputplumber.provider==='fallback'?t('切换失败','Switch failed'):t('外部服务','External')))}
         <PanelSectionRow><ButtonItem layout="below" disabled={c.busy} onClick={()=>void c.run(async()=>{})}>{t('刷新诊断','Refresh diagnostics')}</ButtonItem></PanelSectionRow>
         {s.last_error&&row(t('最近的后端错误：','Last backend error: ')+s.last_error)}
         {row(JSON.stringify({game_tracking:gameTrackingMode,pid:s.pid, started:s.started, managed:s.managed, consistent:s.consistent, hardware:s.hardware, hardware_error:s.hardware_error, inputplumber:s.inputplumber, inputplumber_error:s.inputplumber_error, can_test:s.can_test, rumble_test:s.rumble_test, last_error:s.last_error, call_log:s.call_log},null,2))}

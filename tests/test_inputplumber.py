@@ -10,6 +10,7 @@ from backend.config import SuiteError, BUTTONS
 
 
 class Hardware:
+    def board(self): pass
     def discover(self): return {'usb':'internal'}
     def matches_source(self, source, identity): return source == '/dev/input/event7'
 
@@ -25,7 +26,8 @@ class Bus:
         if name=='SourceDevicePaths': return ['/dev/input/event7'] if path=='/compositeA8' else []
         if name=='TargetDevices': return self.target
         if name=='DeviceType': return path
-        if name=='SupportedTargetDeviceIds': return ['xbox-elite','xbox-series','keyboard','mouse']
+        if name=='SupportedTargetDeviceIds': return ['deck-uhid','xbox-series','keyboard','mouse']
+        if name=='Version': return '0.85.0'
         if name=='Capabilities': return ['Gamepad:Button:'+x for x in BUTTONS.values()]
         raise AssertionError(name)
     def call(self,path,interface,name,signature=None,*args):
@@ -48,6 +50,9 @@ class InputTests(unittest.TestCase):
         self.defaults = ['keyboard', 'mouse', 'xbox-series']
         mock = patch('backend.inputplumber.system_defaults', side_effect=lambda: (copy.deepcopy(self.base), list(self.defaults)))
         mock.start(); self.addCleanup(mock.stop)
+        selector = patch('backend.runtime.select', return_value='system')
+        selector.start()
+        self.addCleanup(selector.stop)
         self.bus = Bus()
         self.reboot()
 
@@ -56,14 +61,14 @@ class InputTests(unittest.TestCase):
 
     def test_first_install_and_reboot_apply_without_snapshot(self):
         self.ip.reconcile({'M1': ['A']})
-        self.assertIn('xbox-elite', self.bus.target)
+        self.assertEqual(self.bus.target, ['deck-uhid', 'keyboard', 'mouse'])
         self.assertFalse(self.path.with_name('recovery.json').exists())
         self.bus.profile = copy.deepcopy(self.base)
         self.bus.target = list(self.defaults)
         self.reboot()
         self.ip.reconcile({'M2': ['B']})
         self.assertEqual(self.bus.profile['mapping'][0]['name'], 'M2')
-        self.assertIn('xbox-elite', self.bus.target)
+        self.assertEqual(self.bus.target, ['deck-uhid', 'keyboard', 'mouse'])
 
     def test_disabled_reboot_does_not_touch_device(self):
         self.ip.reconcile({'M1': ['A']})
@@ -78,7 +83,7 @@ class InputTests(unittest.TestCase):
         self.assertEqual(self.bus.calls, [])
         self.ip.set_enabled(True)
         self.ip.reconcile({'M1': ['B']})
-        self.assertIn('xbox-elite', self.bus.target)
+        self.assertIn('deck-uhid', self.bus.target)
 
     def test_failed_restore_remains_disabled_and_retries_after_reboot(self):
         self.ip.reconcile({})
@@ -168,7 +173,36 @@ class InputTests(unittest.TestCase):
         self.bus.profile = copy.deepcopy(self.base)
         self.bus.target = list(self.defaults)
         self.ip.reconcile({'M1': ['A']})
-        self.assertIn('xbox-elite', self.bus.target)
+        self.assertIn('deck-uhid', self.bus.target)
+
+    def test_upgrade_changes_only_the_controller_target_and_preserves_mappings(self):
+        rules = {'M2': ['X', 'key:KeyE'], 'M1': ['Y', 'mouse:Right']}
+        self.ip.reconcile(rules)
+        original_profile = copy.deepcopy(self.bus.profile)
+        self.bus.target = ['keyboard', 'mouse', 'xbox-elite']
+        self.reboot()
+        self.bus.calls.clear()
+
+        self.ip.reconcile(rules)
+
+        self.assertEqual(self.bus.target, ['deck-uhid', 'keyboard', 'mouse'])
+        self.assertEqual(self.bus.profile, original_profile)
+        self.assertEqual(self.bus.calls, [('/compositeA8', 'GetProfileYaml'),
+                                         ('/compositeA8', 'SetTargetDevices')])
+        mapping = self.bus.profile['mapping']
+        self.assertEqual([row['source_event']['gamepad']['button'] for row in mapping],
+                         ['LeftPaddle1', 'RightPaddle1'])
+        self.assertEqual([row['target_events'][0]['gamepad']['button'] for row in mapping],
+                         ['North', 'West'])
+
+    def test_missing_steam_deck_target_never_recreates_controller(self):
+        original = self.bus.property
+        self.bus.property = lambda path, iface, name: (
+            ['xbox-series', 'keyboard', 'mouse'] if name == 'SupportedTargetDeviceIds'
+            else original(path, iface, name))
+        with self.assertRaisesRegex(SuiteError, 'deck_target_unavailable'):
+            self.ip.reconcile({})
+        self.assertEqual(self.bus.calls, [])
 
     def test_ambiguous_composite_never_writes(self):
         self.bus.paths = lambda: ['/compositeA8', '/compositeA8']

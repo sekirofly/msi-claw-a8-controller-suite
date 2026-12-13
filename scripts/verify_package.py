@@ -31,6 +31,13 @@ with tempfile.TemporaryDirectory() as temporary:
                     'assert not yaml.__with_libyaml__; '
                     'assert yaml.safe_load("mapping: []") == {"mapping": []}',
                     str(root / 'py_modules')], check=True)
+    from backend.runtime import DIGEST
+    for name, digest in (
+        ('inputplumber-x86_64.tar.gz', DIGEST),
+        ('inputplumber-source.tar.gz', '77339fc2cbac3cd5930324a94d43bd0823c669ad5587dbe239013dcf77246537'),
+    ):
+        assert hashlib.sha256((root / 'third_party' / name).read_bytes()).hexdigest() == digest
+    assert (root / 'third_party/InputPlumber-LICENSE').stat().st_size > 30000
     assert (root / 'third_party/PyYAML-LICENSE').is_file()
     assert (root / 'third_party/decky-api/LICENSE').is_file()
 print('Archive identity, version, checksum, licenses, Decky local ZIP compatibility and isolated pure-Python YAML import verified.')
