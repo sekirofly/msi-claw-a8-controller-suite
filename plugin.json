@@ -5,13 +5,13 @@
     "root"
   ],
   "api_version": 1,
-  "version": "0.1.9",
+  "version": "1.0.0",
   "publish": {
     "tags": [
       "system",
       "controller",
       "root"
     ],
-    "description": "Embedded MSI Claw A8 controller configuration, back buttons and rumble."
+    "description": "MSI Claw A8 gyro, per-game button mapping, rumble controls and one-click recovery. Includes InputPlumber 0.85.0 for older SteamOS systems."
   }
 }

@@ -23,16 +23,29 @@ Simulated previews rendered from the plugin's UI components with sample data. St
 
 - **Button remapping:** remap the built-in controller's buttons, including Left M2 and Right M1, to controller buttons, keyboard keys or mouse buttons.
 - **Default and per-game configurations:** keep a shared default layout, create custom layouts for individual games, and copy mappings between configurations.
+- **Gyroscope:** while management is enabled, the built-in controller uses Steam Deck controller output with gyro data. Set gyro behavior in the game's Steam Input layout. Left M2 and Right M1 map to L4 and R4 when using their base mappings. Motion output was tested on an A8 with InputPlumber 0.85.0.
 - **Rumble adjustment and testing:** adjust left and right rumble strengths separately and send a short test pulse to the built-in controller. Changes save automatically and apply across games.
 - **Back-button hardware modes:** switch between Macro, Combination and Disabled. Macro is recommended on SteamOS; Combination provides back-button shortcuts on Windows.
-- **Rumble repair:** use Repair controller to software-reset the built-in controller and automatically reapply the active mappings. This runs offline without reinstalling the plugin or rebooting the handheld.
+- **One-click controller recovery.** If rumble disappears after sleep, open Maintenance & About → Repair controller. The plugin resets the internal controller, waits for it to reconnect and retries the active mappings. If inputs are still missing, it restarts InputPlumber once and retries. Repair works offline and usually needs no reinstall or reboot. Test rumble afterward.
 - **Update checks and one-click updates:** manually check for the latest stable release from the home panel or Maintenance & About, then confirm an update in place. Updates preserve configurations, restart Decky and do not reset the controller. There are no background update checks.
 
-Management is enabled on first install. Restore system defaults and disable returns the built-in controller to the system's default configuration and keeps management disabled until you enable it again. External controllers are unaffected.
+Management is enabled on first install. Restore system defaults and disable returns the built-in controller to the system's default configuration and keeps management disabled until you enable it again. Mappings apply only to the internal controller.
 
 ## Install and update
 
 **Prerequisites:** Install [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) and disable all other controller-management plugins, such as DeckyPlumber.
+
+### InputPlumber and gyro support
+
+Use **0.85.0 or later**. On the A8, 0.78.0 reports too little motion and can mix up axes. Online installs, local ZIPs and in-plugin updates include 0.85.0. At startup or when you enable management, the plugin checks the system version and uses the bundled copy on older systems. Switching restarts InputPlumber and can briefly disconnect controllers.
+
+Check the version and provider under Maintenance & About → Diagnostics, or run this in Konsole to check the running service.
+
+```sh
+sudo "/proc/$(systemctl show -p MainPID --value inputplumber.service)/exe" --version
+```
+
+The plugin uses a systemd drop-in and keeps the SteamOS binary intact. Disabling management, using Clean uninstall, or starting the plugin after SteamOS supplies 0.85.0 or later returns control to the system. Custom services remain user-managed. If switching fails, check Diagnostics. Gyro readings on older versions may be inaccurate.
 
 ### Online installation
 

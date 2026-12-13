@@ -1,16 +1,20 @@
-"""Capability-gated D-Bus adapter. No service restarts or positional selection."""
+"""Capability-gated D-Bus adapter. Select the service once per management transition."""
 import json
 import logging
 import subprocess
 import time
 from .config import SuiteError, atomic_json, compile_profile, BUTTONS
 from .defaults import system_defaults
+from . import runtime
 
 log = logging.getLogger('msi-claw-a8-controller-suite')
 
 SERVICE = 'org.shadowblip.InputPlumber'
 IFACE = 'org.shadowblip.Input.CompositeDevice'
 ROOT = '/org/shadowblip/InputPlumber'
+MANAGER = ROOT + '/Manager'
+MANAGER_IFACE = 'org.shadowblip.InputManager'
+STEAM_DECK_TARGET = 'deck-uhid'
 
 
 def yaml_module():
@@ -55,6 +59,7 @@ class Bus:
 class InputPlumber:
     def __init__(self, hardware, settings_path, bus=None):
         self.hardware, self.bus = hardware, bus or Bus()
+        self.provider = None
         self.preference_path = settings_path.with_name('management.json')
         if self.preference_path.exists():
             preference = json.loads(self.preference_path.read_text(encoding='utf-8'))
@@ -84,6 +89,7 @@ class InputPlumber:
 
     def set_enabled(self, enabled):
         atomic_json(self.preference_path, {'enabled': enabled, 'restore_pending': not enabled})
+        self.provider = None
         self.enabled, self.restore_pending, self.ready = enabled, not enabled, False
 
     def discover(self, identity=None):
@@ -141,8 +147,12 @@ class InputPlumber:
         path, identity = self.discover(identity)
         profile = self.profile(path)
         capabilities = self.bus.property(path, IFACE, 'Capabilities')
+        try:
+            version = self.bus.property(MANAGER, MANAGER_IFACE, 'Version')
+        except SuiteError:
+            version = None
         return {'path': path, 'identity': identity, 'targets': self.targets(path),
-                'profile': profile.get('name', ''), 'capabilities': capabilities,
+                'profile': profile.get('name', ''), 'capabilities': capabilities, 'version': version, 'provider': self.provider,
                 'sources': [key for key, value in BUTTONS.items()
                             if 'Gamepad:Button:' + value in capabilities]}
 
@@ -188,21 +198,37 @@ class InputPlumber:
         self.identity = identity
         return path
 
+    def select_runtime(self):
+        if self.provider is not None:
+            return
+        self.hardware.board()
+        try:
+            self.provider = runtime.select(self.enabled, self.checked_device)
+        except Exception as exc:
+            if isinstance(exc, SuiteError) and str(exc) == 'interface_unavailable':
+                raise
+            log.exception('Could not switch InputPlumber')
+            if not self.enabled:
+                raise SuiteError('inputplumber_restart_failed') from exc
+            self.provider = 'fallback'
+
     def reconcile(self, rules):
+        self.select_runtime()
         if not self.enabled:
             if self.restore_pending:
                 self.restore()
             return
         path = self.checked_device()
-        base, defaults = system_defaults()
+        base, defaults = (system_defaults(runtime.ROOT / 'share/inputplumber')
+                          if self.provider == 'plugin' else system_defaults())
         gamepads = {'xb360', 'gamepad', 'xbox-series', 'xbox-elite', 'ds5', 'ds5-edge',
                     'deck', 'deck-uhid', 'hori-steam', '8bitdo-u2', 'steam-deck'}
         if len([t for t in defaults if t in gamepads]) != 1:
             raise SuiteError('unknown_targets')
-        targets = sorted([t for t in defaults if t not in gamepads] + ['xbox-elite'])
-        supported = self.bus.property(ROOT + '/Manager', 'org.shadowblip.InputManager', 'SupportedTargetDeviceIds')
-        if 'xbox-elite' not in supported:
-            raise SuiteError('elite_unavailable')
+        targets = sorted([t for t in defaults if t not in gamepads] + [STEAM_DECK_TARGET])
+        supported = self.bus.property(MANAGER, MANAGER_IFACE, 'SupportedTargetDeviceIds')
+        if STEAM_DECK_TARGET not in supported:
+            raise SuiteError('deck_target_unavailable')
         if any(t not in supported for t in targets):
             raise SuiteError('unknown_targets')
         capabilities = self.bus.property(path, IFACE, 'Capabilities')
@@ -225,8 +251,9 @@ class InputPlumber:
     def restore(self):
         """Apply installed system defaults, even when no legacy snapshot exists."""
         path = self.checked_device()
+        self.select_runtime()
         profile, targets = system_defaults()
-        supported = self.bus.property(ROOT + '/Manager', 'org.shadowblip.InputManager', 'SupportedTargetDeviceIds')
+        supported = self.bus.property(MANAGER, MANAGER_IFACE, 'SupportedTargetDeviceIds')
         if any(t not in supported for t in targets):
             raise SuiteError('unknown_targets')
         self.set_targets(path, targets)

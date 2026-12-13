@@ -6,7 +6,7 @@ Implementation provenance: `backend/hardware.py` derives from the existing v1.0.
 | --- | --- | --- | --- |
 | [sekirofly/msi-claw-a8-back-buttons-rumble](https://github.com/sekirofly/msi-claw-a8-back-buttons-rumble) | v1.0.1 / 5f5dea3667e8dab47fe48aa83c65bebf7a9c2a38 | MIT, copyright 2026 sekirofly | Hardware-control baseline; MIT notice retained. |
 | [aarron-lee/DeckyPlumber](https://github.com/aarron-lee/DeckyPlumber) | cebd2fcab2f6bc17968d1d4c4bf8cb9fa992b3a5 | GPL v3 license text; package identifies GPL V3.0 | Architectural and InputPlumber API usage reference; shared-profile store and UI were not copied. |
-| [ShadowBlip/InputPlumber](https://github.com/ShadowBlip/InputPlumber) | 6aca9202fb8dfd6f31241c3f98b72df4a775c1a1 | See upstream license | External service/API and hardware capability research; not bundled. |
+| [ShadowBlip/InputPlumber](https://github.com/ShadowBlip/InputPlumber) | v0.85.0 / 0f4b1995e9427463ac8af68ddcf316d07ca8a4dd | GPL-3.0-or-later | Unmodified [x86_64 release](https://github.com/ShadowBlip/InputPlumber/releases/tag/v0.85.0), corresponding source including build scripts and license in `third_party/inputplumber-x86_64.tar.gz`, `third_party/inputplumber-source.tar.gz` and `third_party/InputPlumber-LICENSE`. |
 
 Project license choice: GPL-3.0-only. The GNU GPL v3 text in LICENSE is the standard license text, copied from the reviewed DeckyPlumber LICENSE. This does not imply upstream endorsement. DeckyPlumber is an architectural and API usage reference; its shared-profile store and UI were not copied into this implementation.
 

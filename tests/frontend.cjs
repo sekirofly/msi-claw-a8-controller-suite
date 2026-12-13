@@ -26,7 +26,8 @@ for(const language of ['zh-CN','en-US']) test(`quick panel scope and rumble orde
   const calls=[];let factory;let release;let failSave=false;let failMaintenance=true;let releaseUpdate;
   const hardware={mode:'macro',left:50,right:50};
   const state={config:{revision:0,default:{M2:['B'],M1:[]},games:{}},game:'1',game_name:'Game One',
-    applied:'default',managed:true,paused:false,hardware,can_test:true,inputplumber:{sources:['M1','M2']}};
+    applied:'default',managed:true,paused:false,hardware,can_test:true,inputplumber:{
+      sources:['M1','M2'],capabilities:['Gyroscope:Center'],version:'0.85.0',targets:['deck-uhid']}};
   const ui={Router:{MainRunningApp:{appid:1,display_name:'Game One'}},Navigation:{Navigate(){},CloseSideMenus(){},NavigateToExternalWeb(url){calls.push(['open_external',url])}},showModal(el){el?.props?.onOK?.()}};
   for(const n of ['ButtonItem','PanelSection','PanelSectionRow','SliderField','ToggleField','DropdownItem','TextField','ConfirmModal','SidebarNavigation','Focusable','DialogButton'])
     ui[n]=props=>React.createElement(n,props,props.children);
@@ -36,7 +37,7 @@ for(const language of ['zh-CN','en-US']) test(`quick panel scope and rumble orde
     if(name==='check_update')return await new Promise(resolve=>{releaseUpdate=resolve});
     if(name==='maintenance')return failMaintenance?{ok:false,error:'operation_failed'}:{ok:true,data:true};
     if(name==='get_state')return {ok:true,data:JSON.parse(JSON.stringify(state))};
-    if(name==='set_management') {state.managed=args[0];state.apply_error=null;return {ok:true,data:state};}
+    if(name==='set_management') {state.managed=args[0];state.apply_error=null;state.consistent=true;return {ok:true,data:state};}
     return {ok:true,data:true};
   }};
   const filename=path.resolve('src/index.tsx');
@@ -165,6 +166,14 @@ for(const language of ['zh-CN','en-US']) test(`quick panel scope and rumble orde
       const retry=settings.root.findAllByType('ButtonItem').find(x=>['重试','Retry'].includes(x.props.children));
       await act(async()=>{await retry.props.onClick();await new Promise(r=>setTimeout(r,10))});
       assert.deepEqual(calls.filter(x=>x[0]==='set_management').at(-1),['set_management',true]);
+      assert.match(JSON.stringify(settings.toJSON()),language==='zh-CN'?/管理已启用 · Steam Deck 手柄/:/Management enabled · Steam Deck controller/);
+      let gyroPage;
+      try {
+        const devicePage=navigation.root.findByType('SidebarNavigation').props.pages[1].content;
+        await act(async()=>{gyroPage=create(devicePage)});
+        assert.ok(gyroPage.root.findAllByType('PanelSection').some(x=>x.props.title===(language==='zh-CN'?'陀螺仪':'Gyroscope')));
+        assert.equal(gyroPage.root.findAllByType('ToggleField').length,0,'gyro is part of the default output');
+      } finally {await act(async()=>{gyroPage?.unmount()});}
       const disable=settings.root.findAllByType('ButtonItem').find(x=>String(x.props.children).includes(language==='zh-CN'?'恢复系统默认':'Restore system defaults'));
       await act(async()=>{await disable.props.onClick();await new Promise(r=>setTimeout(r,10))});
       assert.deepEqual(calls.filter(x=>x[0]==='set_management').at(-1),['set_management',false]);
