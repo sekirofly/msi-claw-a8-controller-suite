@@ -84,8 +84,12 @@ def restart(expected, discover):
 
 def select(enabled, discover):
     binary = ROOT / 'bin/inputplumber'
-    ours = (f'[Service]\nEnvironment=XDG_DATA_DIRS={ROOT}/share:/usr/local/share:/usr/share\n'
-            f'ExecStart=\nExecStart={binary}\n').encode()
+    # A missing /var payload must not prevent the stock service from booting.
+    ours = (f"[Service]\nExecStart=\nExecStart=/bin/sh -c 'if [ -x {binary} ] && "
+            f"[ -r {ROOT}/share/inputplumber/devices/50-msi_claw_a8_bz2e.yaml ]; then "
+            f"exec /usr/bin/env XDG_DATA_HOME={ROOT}/share "
+            f"XDG_DATA_DIRS={ROOT}/share:/usr/local/share:/usr/share {binary}; "
+            f"fi; exec {SYSTEM}'\n").encode()
     previous = {}
     for path, marker in ((UNIT, ours), (LEGACY, b'/var/lib/claw-inputplumber-0.85.0/bin/inputplumber'),
                          (TRIAL, b'/run/claw-inputplumber-085/')):
@@ -94,6 +98,8 @@ def select(enabled, discover):
             if path.is_symlink() or (data != ours if path == UNIT else marker not in data):
                 raise ValueError('Unrecognized service override')
             previous[path] = data
+    if not enabled and not previous and not ROOT.exists():
+        return 'system'
     try:
         current = running()
     except (OSError, subprocess.SubprocessError, ValueError) as exc:

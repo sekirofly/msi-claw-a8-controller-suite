@@ -63,6 +63,19 @@ class RuntimeTests(unittest.TestCase):
         self.restart.assert_not_called()
         self.assertFalse(runtime.UNIT.exists())
 
+    def test_system_already_current(self):
+        self.run.side_effect = None
+        self.run.return_value = 'inputplumber 0.85.0'
+        self.assertEqual(runtime.select(True, Mock()), 'system')
+        self.restart.assert_not_called()
+        self.assertFalse(runtime.ROOT.exists())
+
+    def test_early_start_leaves_version_check_pending(self):
+        self.running.side_effect = FileNotFoundError()
+        with self.assertRaisesRegex(runtime.SuiteError, 'interface_unavailable'):
+            runtime.select(True, Mock())
+        self.restart.assert_not_called()
+
     def test_external_service_is_not_replaced(self):
         self.running.return_value = Path('/opt/custom/inputplumber')
         self.assertEqual(runtime.select(True, Mock()), 'external')
