@@ -124,6 +124,8 @@ python3 ~/homebrew/plugins/msi-claw-a8-controller-suite/installer.py uninstall
 
 先看“维护与关于”的诊断和重试提示。震动异常时先用“修复手柄”，再测试震动。仍无效可参考 [MSI 官方 EC 重置说明](https://www.msi.com/support/technical_details/HH_EC_Reset)。
 
+诊断脚本会列出系统和实际运行的 InputPlumber 版本、当前映射及本次开机后的近期休眠记录。分享输出前，请检查设备标识、按键映射和日志中的个人信息。
+
 ```sh
 sudo bash ~/homebrew/plugins/msi-claw-a8-controller-suite/diagnostics.sh
 journalctl -u msi-claw-a8-controller-suite-maintenance --no-pager -n 100

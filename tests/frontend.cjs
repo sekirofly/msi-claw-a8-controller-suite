@@ -396,6 +396,17 @@ test('game monitor has no idle timers when observed, stabilizes changes and boun
     assert.deepEqual(reports.at(-1),['2','Two']);assert.equal(timers.size,0);
     app=undefined;notify();await advance(750);assert.deepEqual(reports.at(-1),['default','']);
     dispose();assert.equal(unregistered,1);assert.equal(timers.size,0);
+    const retryReports=[];
+    app={appid:5};
+    dispose=monitorGame(()=>app,async id=>{
+      retryReports.push(id);return {ok:true,data:{retry:true}};
+    },()=>{},fn=>{notify=fn;return {observed:true,dispose(){}};});
+    await advance(750);
+    notify();await advance(999);assert.deepEqual(retryReports,['5']);
+    await advance(1);assert.deepEqual(retryReports,['5','5']);
+    app={appid:6};notify();await advance(750+1000+3000);
+    assert.deepEqual(retryReports,['5','5','6','6','6']);
+    assert.equal(timers.size,0);dispose();
     let attempts=0;
     dispose=monitorGame(()=>({appid:4}),async()=>{attempts++;return {ok:false};},()=>{},()=>({observed:false,dispose(){}}));
     await advance(750);assert.equal(attempts,1);

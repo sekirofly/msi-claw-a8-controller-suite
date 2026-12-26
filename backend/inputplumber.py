@@ -78,7 +78,8 @@ class InputPlumber:
         self.restore_pending = preference.get('restore_pending', not self.enabled)
         if type(self.restore_pending) is not bool:
             raise SuiteError('config_corrupt')
-        self.persist_preference()
+        if not self.preference_path.exists() or 'restore_pending' not in preference:
+            self.persist_preference()
         self.ready = False
         self.identity = None
         self.expected_targets = None
@@ -88,7 +89,8 @@ class InputPlumber:
         atomic_json(self.preference_path, {'enabled': self.enabled, 'restore_pending': self.restore_pending})
 
     def set_enabled(self, enabled):
-        atomic_json(self.preference_path, {'enabled': enabled, 'restore_pending': not enabled})
+        if (enabled, not enabled) != (self.enabled, self.restore_pending):
+            atomic_json(self.preference_path, {'enabled': enabled, 'restore_pending': not enabled})
         self.provider = None
         self.enabled, self.restore_pending, self.ready = enabled, not enabled, False
 
@@ -152,6 +154,7 @@ class InputPlumber:
         except SuiteError:
             version = None
         return {'path': path, 'identity': identity, 'targets': self.targets(path),
+                'profile_matches': self.ready and canonical(profile) == canonical(self.expected_profile),
                 'profile': profile.get('name', ''), 'capabilities': capabilities, 'version': version, 'provider': self.provider,
                 'sources': [key for key, value in BUTTONS.items()
                             if 'Gamepad:Button:' + value in capabilities]}
@@ -250,8 +253,8 @@ class InputPlumber:
 
     def restore(self):
         """Apply installed system defaults, even when no legacy snapshot exists."""
-        path = self.checked_device()
         self.select_runtime()
+        path = self.checked_device()
         profile, targets = system_defaults()
         supported = self.bus.property(MANAGER, MANAGER_IFACE, 'SupportedTargetDeviceIds')
         if any(t not in supported for t in targets):

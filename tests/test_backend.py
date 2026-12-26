@@ -77,7 +77,7 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
     async def test_status_reuses_one_fresh_hardware_discovery(self):
         identity = {'usb': 'internal', 'events': []}
         self.plugin.ip = SimpleNamespace(enabled=True, ready=True, restore_pending=False,
-                                         expected_targets=['deck-uhid'], status=lambda found: {'targets':['deck-uhid']})
+                                         expected_targets=['deck-uhid'], status=lambda found: {'targets':['deck-uhid'], 'profile_matches':True})
         with patch.object(self.plugin.hardware, 'discover', return_value=identity) as discover, \
              patch.object(self.plugin.hardware, 'state', return_value={'mode':'macro'}) as state:
             result = Plugin.status(self.plugin)
@@ -155,8 +155,37 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         self.plugin.game='1'
         result=await self.plugin.save_config('2','Other',{'M1':['A']},True,0)
         self.assertTrue(result['ok'])
-        self.assertEqual(self.applied,[{}])
-        self.assertEqual(self.plugin.applied,'default')
+        await self.plugin.delete_config('2',1)
+        self.assertEqual(self.applied,[])
+
+    async def test_only_effective_edits_apply(self):
+        self.plugin.game = '1'
+        await self.plugin.save_config('1', 'Game', {'M1':['A']}, True, 0)
+        await self.plugin.save_config('default', '', {'M1':['B']}, True, 1)
+        await self.plugin.save_config('1', 'Renamed', {'M1':['A']}, True, 2)
+        await self.plugin.delete_config('1', 3)
+        self.assertEqual(self.applied, [{'M1':['A']}, {'M1':['B']}])
+
+    async def test_retry_same_game_only_on_transient_failure(self):
+        apply = self.plugin.ip.reconcile = Mock(side_effect=[
+            SuiteError('composite_missing'), None, SuiteError('external_change')])
+        for game, retry in [('1', True), ('1', False), ('2', False), ('2', False)]:
+            result = await self.plugin.report_game(game, 'Test')
+            self.assertEqual(result['data']['retry'], retry)
+        self.assertEqual(apply.call_count, 3)
+
+    async def test_profile_drift_hides_stale_applied_scope_without_writing(self):
+        self.plugin.applied = 'default'
+        ip = self.plugin.ip
+        ip.ready = True
+        ip.expected_targets = ['deck-uhid']
+        ip.status = lambda identity: {'targets': ip.expected_targets, 'profile_matches': False}
+        with patch.object(self.plugin.hardware, 'discover', return_value={}):
+            state = Plugin.status(self.plugin)
+        self.assertFalse(state['consistent'])
+        self.assertIsNone(state['applied'])
+        self.assertEqual(state['apply_error'], 'external_change')
+        self.assertEqual(self.applied, [])
 
     async def test_save_survives_apply_failure(self):
         self.plugin.game='1'

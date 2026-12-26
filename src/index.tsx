@@ -5,7 +5,7 @@ import {callable, definePlugin, routerHook} from '@decky/api';
 
 import {monitorGame} from './game-monitor';
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const route = '/msi-claw-a8-controller-suite';
 const t = (zh: string, en: string) => /^zh(?:[-_]|$)/i.test(navigator.language) ? zh : en;
 type Rules = Record<string, string[]>;
@@ -39,7 +39,7 @@ const testRumble = callable<[], Result<boolean>>('test_rumble');
 const manage = callable<[boolean], Result<State>>('set_management');
 const repairController = callable<[], Result<boolean>>('repair_controller');
 const maintenance = callable<[string, string?], Result<boolean>>('maintenance');
-const reportGame = callable<[string | null, string], Result<unknown>>('report_game');
+const reportGame = callable<[string | null, string], Result<{retry?:boolean}>>('report_game');
 type UpdateInfo = {current: string; latest: string; available: boolean};
 type UpdateFailure = {api: string; fallback: string};
 const fetchUpdate = callable<[], Result<UpdateInfo>&{failure?:UpdateFailure}>('check_update');

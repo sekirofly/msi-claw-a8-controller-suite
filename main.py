@@ -141,9 +141,14 @@ class Plugin:
         # Read-only drift check for the panel: report it, never fix it silently.
         try:
             expected = self.ip.expected_targets
-            actual = (state.get('inputplumber') or {}).get('targets')
+            actual = state.get('inputplumber') or {}
             state['consistent'] = (not self.ip.enabled and not self.ip.restore_pending) or (
-                self.ip.enabled and self.ip.ready and expected is not None and actual == expected)
+                self.ip.enabled and self.ip.ready and expected is not None and
+                actual.get('targets') == expected and actual.get('profile_matches') is True)
+            if self.ip.enabled and not state['consistent']:
+                state['applied'] = None
+                if self.ip.ready and not state['apply_error']:
+                    state['apply_error'] = state.get('inputplumber_error') or 'external_change'
         except Exception:
             state['consistent'] = False
         try:
@@ -182,24 +187,29 @@ class Plugin:
                 return {'applied': self.applied, 'apply_error': self.apply_error}
             changed = game_id != self.game
             self.game, self.game_name, self.game_known = game_id, name, True
-            if changed:
+            def retryable():
+                return self.ip.enabled and self.apply_error in (
+                    'composite_missing', 'interface_unavailable', 'source_unavailable')
+            if changed or retryable():
                 self.apply_selected()
-            return {'applied': self.applied, 'apply_error': self.apply_error}
+            return {'applied': self.applied, 'apply_error': self.apply_error, 'retry': retryable()}
         return await self.operation(update, 'report_game')
 
-    async def save_config(self, scope, name, rules, enabled, revision):
-        def save():
-            self.store.save(scope, name, rules, enabled, revision)
+    def edit_config(self, operation, *args):
+        game = self.game or 'default'
+        before = self.store.selected(game)
+        operation(*args)
+        if self.ip.enabled and before != self.store.selected(game):
             self.apply_selected()
-            return self.status()
-        return await self.operation(save, 'save_config')
+        return self.status()
+
+    async def save_config(self, scope, name, rules, enabled, revision):
+        return await self.operation(lambda: self.edit_config(
+            self.store.save, scope, name, rules, enabled, revision), 'save_config')
 
     async def delete_config(self, scope, revision):
-        def delete():
-            self.store.delete(scope, revision)
-            self.apply_selected()
-            return self.status()
-        return await self.operation(delete, 'delete_config')
+        return await self.operation(lambda: self.edit_config(
+            self.store.delete, scope, revision), 'delete_config')
 
     async def set_hardware(self, mode, left, right):
         return await self.operation(lambda: self.hardware.set(mode, left, right), 'set_hardware')

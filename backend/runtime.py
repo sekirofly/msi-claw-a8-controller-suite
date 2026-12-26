@@ -82,6 +82,11 @@ def restart(expected, discover):
     raise SuiteError('inputplumber_restart_failed')
 
 
+def remove_runtime():
+    if not ROOT.is_symlink() and (ROOT / '.suite').is_file():
+        shutil.rmtree(ROOT)
+
+
 def select(enabled, discover):
     binary = ROOT / 'bin/inputplumber'
     # A missing /var payload must not prevent the stock service from booting.
@@ -103,6 +108,22 @@ def select(enabled, discover):
     try:
         current = running()
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        # Never remove a custom override or race a service still starting.
+        # A failed bundled daemon has no D-Bus device to discover first.
+        if set(previous) == {UNIT}:
+            state = run('systemctl', 'show', '-p', 'ActiveState', '--value', 'inputplumber.service')
+            if (state == 'failed' or (not enabled and state == 'inactive')) and run(
+                    'systemctl', 'show', '-p', 'MainPID', '--value', 'inputplumber.service') == '0':
+                if UNIT.is_symlink() or UNIT.read_bytes() != ours:
+                    raise ValueError('Changed service override')
+                UNIT.unlink()
+                # Do not roll back to a known broken override on discovery timeout.
+                run('systemctl', 'daemon-reload')
+                run('systemctl', 'reset-failed', 'inputplumber.service')
+                run('systemctl', 'restart', 'inputplumber.service')
+                if not enabled:
+                    remove_runtime()
+                return 'fallback' if enabled else 'system'
         # Decky can start before systemd has assigned the daemon a PID.
         raise SuiteError('interface_unavailable') from exc
     if current not in (SYSTEM, binary) and not any(
@@ -130,9 +151,9 @@ def select(enabled, discover):
                 path.unlink(missing_ok=True)
             run('systemctl', 'daemon-reload')
             run('systemctl', 'restart', 'inputplumber.service')
-            if bundled and UNIT not in previous and (ROOT / '.suite').is_file():
-                shutil.rmtree(ROOT)
+            if bundled and UNIT not in previous:
+                remove_runtime()
             raise
-    if not bundled and (ROOT / '.suite').is_file() and not ROOT.is_symlink():
-        shutil.rmtree(ROOT)
+    if not bundled:
+        remove_runtime()
     return 'plugin' if bundled else 'system'

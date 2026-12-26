@@ -124,6 +124,8 @@ Failed uninstall restoration preserves the installation. `--skip-restore` explic
 
 Inspect diagnostics and retry messages in Maintenance. For lost rumble, use Repair controller, then test rumble. If rumble still fails, follow [MSI's EC reset instructions](https://www.msi.com/support/technical_details/HH_EC_Reset).
 
+The diagnostic script lists the system and running InputPlumber versions, live mappings and recent suspend events from this boot. Review device identifiers, mappings and logs for private information before sharing.
+
 ```sh
 sudo bash ~/homebrew/plugins/msi-claw-a8-controller-suite/diagnostics.sh
 journalctl -u msi-claw-a8-controller-suite-maintenance --no-pager -n 100
