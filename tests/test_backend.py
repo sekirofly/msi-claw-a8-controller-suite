@@ -56,7 +56,10 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, env), patch('main.__file__', str(root / 'main.py')), \
              patch('tempfile.mkdtemp', return_value=str(job)), \
              patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as launch:
+            (settings / 'config.json').write_text('{')
+            self.plugin.store = None
             result = await self.plugin.maintenance('update', '9.8.7')
+            self.assertIsNone(self.plugin.store)
         self.assertTrue(result['ok'], result)
         args = launch.call_args.args[0]
         self.assertEqual(args[-5:], ['install', '--decky-home', str(home), '--update-version', '9.8.7'])
@@ -158,6 +161,26 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         await self.plugin.delete_config('2',1)
         self.assertEqual(self.applied,[])
 
+    async def test_corruption_does_not_block_maintenance(self):
+        import os
+        for file in ('config.json', 'management.json'):
+            with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, DECKY_PLUGIN_SETTINGS_DIR=directory):
+                path = Path(directory) / file
+                path.write_text('{')
+                plugin = Plugin()
+                self.assertEqual((await plugin.get_state())['error'], 'config_corrupt')
+                with patch('main.asyncio.wait_for', side_effect=AssertionError('permanent error')):
+                    await plugin._main()
+                self.assertEqual((await plugin.maintenance('invalid'))['error'], 'invalid_rules')
+                self.assertEqual(path.read_text(), '{')
+
+    async def test_inactive_save_does_not_report_unrelated_failure(self):
+        self.plugin.game = '1'
+        self.plugin.apply_error = 'source_unavailable'
+        result = await self.plugin.save_config('2','Other',{'M1':['A']},True,0)
+        self.assertIsNone(result['data']['edit_error'])
+        self.assertEqual(result['data']['apply_error'], 'source_unavailable')
+
     async def test_only_effective_edits_apply(self):
         self.plugin.game = '1'
         await self.plugin.save_config('1', 'Game', {'M1':['A']}, True, 0)
@@ -194,6 +217,7 @@ class BackendTests(unittest.IsolatedAsyncioTestCase):
         result=await self.plugin.save_config('1','Game',{'M1':['A']},True,0)
         self.assertTrue(result['ok'])
         self.assertEqual(result['data']['apply_error'],'operation_failed')
+        self.assertEqual(result['data']['edit_error'],'operation_failed')
         self.assertEqual(self.plugin.store.selected('1')[1],{'M1':['A']})
 
     async def test_unknown_game_does_not_apply_default(self):

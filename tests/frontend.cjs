@@ -23,20 +23,20 @@ function loadMonitor(){
 
 for(const language of ['zh-CN','en-US']) test(`quick panel scope and rumble ordering: ${language}`,async()=>{
   Object.defineProperty(global,'navigator',{value:{language},configurable:true});
-  const calls=[];let factory;let release;let failSave=false;let failMaintenance=true;let releaseUpdate;
+  const calls=[];let factory;let release;let failSave=false;let failMaintenance=true,corrupt=false,dangerModal;let releaseUpdate;
   const hardware={mode:'macro',left:50,right:50};
   const state={config:{revision:0,default:{M2:['B'],M1:[]},games:{}},game:'1',game_name:'Game One',
     applied:'default',managed:true,paused:false,hardware,can_test:true,inputplumber:{
       sources:['M1','M2'],capabilities:['Gyroscope:Center'],version:'0.85.0',targets:['deck-uhid']}};
-  const ui={Router:{MainRunningApp:{appid:1,display_name:'Game One'}},Navigation:{Navigate(){},CloseSideMenus(){},NavigateToExternalWeb(url){calls.push(['open_external',url])}},showModal(el){el?.props?.onOK?.()}};
-  for(const n of ['ButtonItem','PanelSection','PanelSectionRow','SliderField','ToggleField','DropdownItem','TextField','ConfirmModal','SidebarNavigation','Focusable','DialogButton'])
+  const ui={Router:{MainRunningApp:{appid:1,display_name:'Game One'}},Navigation:{Navigate(){},CloseSideMenus(){},NavigateToExternalWeb(url){calls.push(['open_external',url])}},showModal(el){if(el.props.onConfirm)dangerModal=el;else el.props.onOK?.()}};
+  for(const n of ['ModalRoot','ButtonItem','PanelSection','PanelSectionRow','SliderField','ToggleField','DropdownItem','TextField','ConfirmModal','SidebarNavigation','Focusable','DialogButton'])
     ui[n]=props=>React.createElement(n,props,props.children);
   const api={definePlugin:f=>f,routerHook:{addRoute:(_,f)=>{factory=f},removeRoute(){}},callable:name=>async(...args)=>{
     calls.push([name,...args]);
     if(name==='set_hardware') {await new Promise(r=>{release=r});if(failSave)return {ok:false,error:'readback_failed'};hardware.left=args[1];hardware.right=args[2];return {ok:true,data:hardware};}
     if(name==='check_update')return await new Promise(resolve=>{releaseUpdate=resolve});
     if(name==='maintenance')return failMaintenance?{ok:false,error:'operation_failed'}:{ok:true,data:true};
-    if(name==='get_state')return {ok:true,data:JSON.parse(JSON.stringify(state))};
+    if(name==='get_state')return corrupt?{ok:false,error:'config_corrupt',update_failed:true}:{ok:true,data:JSON.parse(JSON.stringify(state))};
     if(name==='set_management') {state.managed=args[0];state.apply_error=null;state.consistent=true;return {ok:true,data:state};}
     return {ok:true,data:true};
   }};
@@ -181,13 +181,34 @@ for(const language of ['zh-CN','en-US']) test(`quick panel scope and rumble orde
       const maintenanceLabels=language==='zh-CN'?['修复手柄','清除配置并重新安装','干净卸载']:['Repair controller','Clear configurations and reinstall','Clean uninstall'];
       const maintenanceButtons=()=>settings.root.findAllByType('ButtonItem').filter(x=>maintenanceLabels.includes(x.props.children));
       assert.equal(maintenanceButtons().length,3);
+      assert.doesNotMatch(JSON.stringify(settings.toJSON()),/game_tracking/);
+      await act(async()=>{maintenanceButtons()[2].props.onClick()});
+      let dialog;
+      await act(async()=>{dialog=create(dangerModal)});
+      const cancel=dialog.root.findAllByType('DialogButton')[0];
+      assert.equal(cancel.props.children,language==='zh-CN'?'取消':'Cancel');
+      assert.match(JSON.stringify(dialog.toJSON()),language==='zh-CN'?/全部游戏专用方案/:/all game-specific/);
+      await act(async()=>{cancel.props.onClick();dialog.unmount()});
+      assert.equal(calls.filter(x=>x[0]==='maintenance'&&x[1]==='uninstall').length,0);
+      corrupt=true;
+      let broken;
+      await act(async()=>{broken=create(hardwarePage)});
+      const brokenText=JSON.stringify(broken.toJSON());
+      assert.match(brokenText,language==='zh-CN'?/配置文件无法读取/:/Configuration unreadable/);
+      assert.match(brokenText,language==='zh-CN'?/上次更新失败/:/last update failed/);
+      assert.doesNotMatch(brokenText,/正在读取|Reading…/);
+      const actions=broken.root.findAllByType('ButtonItem').map(x=>x.props.children);
+      assert.ok(actions.includes(maintenanceLabels[1])&&actions.includes(maintenanceLabels[2]));
+      assert.ok(!actions.includes(maintenanceLabels[0]));
+      await act(async()=>{broken.unmount()});
+      corrupt=false;
       await act(async()=>{maintenanceButtons()[0].props.onClick();await new Promise(r=>setTimeout(r,10))});
       assert.deepEqual(calls.filter(x=>x[0]==='repair_controller'),[['repair_controller']]);
       assert.match(JSON.stringify(settings.toJSON()),language==='zh-CN'?/手柄修复完成/:/Controller repair complete/);
-      await act(async()=>{maintenanceButtons()[1].props.onClick();await new Promise(r=>setTimeout(r,10))});
+      await act(async()=>{maintenanceButtons()[1].props.onClick();dangerModal.props.onConfirm();await new Promise(r=>setTimeout(r,10))});
       assert.ok(maintenanceButtons().every(x=>!x.props.disabled),'submission failure allows retry');
       failMaintenance=false;
-      await act(async()=>{maintenanceButtons()[1].props.onClick();await new Promise(r=>setTimeout(r,10))});
+      await act(async()=>{maintenanceButtons()[1].props.onClick();dangerModal.props.onConfirm();await new Promise(r=>setTimeout(r,10))});
       assert.ok(maintenanceButtons().every(x=>x.props.disabled));
       assert.match(JSON.stringify(settings.toJSON()),language==='zh-CN'?/正在维护，请等待 Decky 自动重启/:/Maintenance in progress/);
       // Management moved to maintenance; the device page keeps only hardware controls.
@@ -273,6 +294,7 @@ for(const language of ['zh-CN','en-US']) test(`cards, copy dialog and duplicate 
       const [id,title,rules,enabled]=args;
       if(id==='default')state.config.default=rules;else state.config.games[id]={name:title,rules,enabled};
       state.config.revision++;
+      return {ok:true,data:{...state,apply_error:'source_unavailable',edit_error:null}};
     }
     if(name==='delete_config'){delete state.config.games[args[0]];state.config.revision++;}
     return {ok:true,data:JSON.parse(JSON.stringify(state))};

@@ -36,6 +36,22 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(runtime.UNIT.exists())
         self.assertFalse(runtime.ROOT.exists())
 
+    def test_missing_or_modified_a8_files_are_repaired_once(self):
+        runtime.select(True, Mock())
+        self.running.return_value = self.binary
+        base = runtime.ROOT / 'share/inputplumber'
+        for index, name in enumerate(runtime.A8_FILES):
+            path = base / name
+            if index:
+                path.write_bytes(b'damaged')
+            else:
+                path.unlink()
+        runtime.select(True, Mock())
+        for name, digest in runtime.A8_FILES.items():
+            self.assertEqual(hashlib.sha256((base / name).read_bytes()).hexdigest(), digest)
+        runtime.select(True, Mock())
+        self.assertEqual(self.restart.call_count, 2)
+
     def test_upgrade_hands_back_to_system(self):
         runtime.select(True, Mock())
         self.running.return_value = self.binary

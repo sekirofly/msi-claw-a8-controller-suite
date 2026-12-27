@@ -131,7 +131,9 @@ sudo bash ~/homebrew/plugins/msi-claw-a8-controller-suite/diagnostics.sh
 journalctl -u msi-claw-a8-controller-suite-maintenance --no-pager -n 100
 ```
 
-诊断只读取本地信息。`game_tracking` 为 `events` 时使用事件监听，否则为 `compatibility-5s`；后者状态不变时不调用后端或写设备。calls.log 与一个备份合计约 128 KiB，普通状态读取仅保留内存记录；宿主日志由 Decky/系统配置管理。
+如果配置文件损坏，打开“设置 → 维护与关于”仍可检查更新、清除配置并重新安装或干净卸载。重装和卸载都会删除全部按键方案，请先备份。重装会保留有效的管理选择。管理文件损坏时，重装后默认停用管理。插件内更新失败后，Decky 重启并重新打开插件时会显示提示。
+
+诊断只读取本地信息。“游戏检测”显示“事件监听”或“兼容模式（5 秒）”。后者状态不变时不调用后端或写设备。calls.log 与一个备份合计约 128 KiB，普通状态读取仅保留内存记录；宿主日志由 Decky/系统配置管理。
 
 系统默认读取 InputPlumber 系统数据目录中的 `profiles/default.yaml` 和 `devices/50-msi_claw_a8_bz2e.yaml`，优先 `/usr/local/share/inputplumber`，再用 `/usr/share/inputplumber`。不采用第三方 `/etc` 覆盖作为默认。包内包含纯 Python PyYAML，不修改系统 Python。
 

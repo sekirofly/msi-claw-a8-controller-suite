@@ -71,6 +71,17 @@ class InstallerTests(unittest.TestCase):
                 installer.transact(self.home, 'uninstall')
         self.assertEqual((self.target / 'old.txt').read_text(), 'old')
 
+    def test_corrupt_management_reinstall_defaults_to_disabled(self):
+        directory = self.home / 'settings' / installer.FOLDER
+        directory.mkdir(parents=True)
+        pref = directory / 'management.json'
+        pref.write_text('{')
+        staged = self.home / 'stage'
+        staged.mkdir()
+        with patch.object(installer, 'service'), patch.object(installer.os, 'chown'):
+            installer.transact(self.home, 'reinstall', staged)
+        self.assertEqual(json.loads(pref.read_text()), {'enabled':False, 'restore_pending':True})
+
     def test_successful_reinstall(self):
         staged = self.home / 'stage'
         staged.mkdir()

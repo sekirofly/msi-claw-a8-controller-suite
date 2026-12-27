@@ -62,7 +62,10 @@ class InputPlumber:
         self.provider = None
         self.preference_path = settings_path.with_name('management.json')
         if self.preference_path.exists():
-            preference = json.loads(self.preference_path.read_text(encoding='utf-8'))
+            try:
+                preference = json.loads(self.preference_path.read_text(encoding='utf-8'))
+            except (OSError, ValueError) as exc:
+                raise SuiteError('config_corrupt') from exc
         else:
             # One-time migration of the old choice only. Never use its captured
             # profile/targets; leave recovery.json untouched as a legacy backup.

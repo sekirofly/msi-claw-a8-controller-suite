@@ -131,7 +131,9 @@ sudo bash ~/homebrew/plugins/msi-claw-a8-controller-suite/diagnostics.sh
 journalctl -u msi-claw-a8-controller-suite-maintenance --no-pager -n 100
 ```
 
-Diagnostics are read-only and local. `game_tracking: events` means observed game changes; `compatibility-5s` checks frontend state every five seconds without backend calls/device writes when unchanged. calls.log plus one backup is bounded near 128KiB; successful state reads stay in memory. Decky/system logs follow host policies.
+If a configuration file is damaged, open **Settings → Maintenance & About** to check for updates, clear configurations and reinstall, or uninstall. Back up your mappings first. Both reinstall and uninstall delete all mappings. Reinstall keeps a valid management preference and disables management if that preference is corrupt. If an in-plugin update fails, reopen the plugin after Decky restarts to see the failure notice.
+
+Diagnostics are read-only and local. Game detection shows **Events** or **Compatibility (5 s)**. Compatibility mode checks frontend state every five seconds without backend calls or device writes when unchanged. calls.log plus one backup is bounded near 128KiB; successful state reads stay in memory. Decky/system logs follow host policies.
 
 Installed defaults use profiles/default.yaml and devices/50-msi_claw_a8_bz2e.yaml under `/usr/local/share/inputplumber` when present, otherwise `/usr/share/inputplumber`. Third-party `/etc` overrides are not treated as defaults. Pure-Python PyYAML is bundled; system Python is not modified.
 

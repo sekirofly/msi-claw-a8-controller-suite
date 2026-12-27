@@ -18,6 +18,7 @@ from backend.hardware import Hardware
 from backend.inputplumber import InputPlumber
 from backend import rumble
 
+UPDATE_FAILED = Path('/run/msi-claw-a8-controller-suite-update-failed')
 log = logging.getLogger('msi-claw-a8-controller-suite')
 
 
@@ -50,6 +51,7 @@ class Plugin:
         self.last_trace_error = None
         self.maintaining = False
         self.stopping = asyncio.Event()
+        self.update_notice_checked = False
 
     def setup(self):
         if self.store is None:
@@ -88,10 +90,21 @@ class Plugin:
             except Exception:
                 pass
 
-    async def operation(self, fn, label='op'):
+    async def operation(self, fn, label='op', *, initialize=True):
         def run():
             with self.lock:
-                return self.work(fn)
+                result = self.work(fn, initialize=initialize)
+                if label == 'get_state' and not self.update_notice_checked:
+                    self.update_notice_checked = True
+                    try:
+                        UPDATE_FAILED.unlink()
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        log.warning('Could not consume update notice')
+                    else:
+                        result['update_failed'] = True
+                return result
         self.trace(label, 'start')
         try:
             result = await asyncio.to_thread(run)
@@ -108,9 +121,10 @@ class Plugin:
         self.trace(label, 'ok' if result.get('ok') else 'error ' + str(result.get('error')))
         return result
 
-    def work(self, fn):
+    def work(self, fn, *, initialize=True):
         try:
-            self.setup()
+            if initialize:
+                self.setup()
             if self.maintaining:
                 raise SuiteError('maintenance_pending')
             return {'ok': True, 'data': fn()}
@@ -199,9 +213,12 @@ class Plugin:
         game = self.game or 'default'
         before = self.store.selected(game)
         operation(*args)
-        if self.ip.enabled and before != self.store.selected(game):
+        attempted = self.ip.enabled and before != self.store.selected(game)
+        if attempted:
             self.apply_selected()
-        return self.status()
+        state = self.status()
+        state['edit_error'] = state['apply_error'] if attempted else None
+        return state
 
     async def save_config(self, scope, name, rules, enabled, revision):
         return await self.operation(lambda: self.edit_config(
@@ -327,7 +344,7 @@ class Plugin:
                 return
             if not self.maintaining:
                 result = await self.operation(self.apply_selected, 'startup')
-                if result['ok'] and not self.apply_error:
+                if result.get('error') == 'config_corrupt' or (result['ok'] and not self.apply_error):
                     return
             try:
                 await asyncio.wait_for(self.stopping.wait(), timeout=2)
@@ -384,7 +401,7 @@ class Plugin:
                 raise
             self.maintaining = True
             return True
-        return await self.operation(schedule, 'maintenance')
+        return await self.operation(schedule, 'maintenance', initialize=False)
 
     async def _unload(self):
         # Updates/reloads must not reset hardware or change the saved management choice.
