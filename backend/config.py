@@ -57,14 +57,16 @@ class Store:
         if self.path.exists():
             try:
                 loaded = json.loads(self.path.read_text(encoding='utf-8'))
-                assert loaded['schema'] == 1 and type(loaded['revision']) is int
+                if loaded['schema'] != 1 or type(loaded['revision']) is not int:
+                    raise ValueError('Invalid configuration header')
                 # The template library was removed; drop its key from older files
                 # in memory so the next commit writes a file without it.
                 loaded.pop('templates', None)
                 validate_rules(loaded['default'])
                 for key, entry in loaded['games'].items():
                     valid_id(key)
-                    assert isinstance(entry['name'], str) and type(entry['enabled']) is bool
+                    if not isinstance(entry['name'], str) or type(entry['enabled']) is not bool:
+                        raise ValueError('Invalid game entry')
                     validate_rules(entry['rules'])
                 self.data = loaded
             except Exception as exc:

@@ -1,4 +1,8 @@
 import unittest
+import asyncio
+import tempfile
+from pathlib import Path
+import main
 from unittest.mock import patch
 
 import installer
@@ -6,6 +10,25 @@ import maintenance_runner
 
 
 class MaintenanceRunnerTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.notice = Path(directory.name) / 'failure'
+        for module in (maintenance_runner, main):
+            override = patch.object(module, 'UPDATE_FAILED', self.notice)
+            override.start()
+            self.addCleanup(override.stop)
+
+    def test_failed_update_reported_once_after_reload(self):
+        with patch.object(installer, 'main', side_effect=ValueError('checksum mismatch')):
+            with self.assertRaises(ValueError):
+                maintenance_runner.run(['install', '--update-version', '9.8.7'])
+        plugin = main.Plugin()
+        with patch.object(plugin, 'setup'), patch.object(plugin, 'status', return_value={}):
+            self.assertTrue(asyncio.run(plugin.get_state())['update_failed'])
+            self.assertFalse(self.notice.exists())
+            self.assertNotIn('update_failed', asyncio.run(plugin.get_state()))
+
     def test_update_pins_selected_release_and_uses_preserving_install(self):
         original = installer.VERSION
         seen = []

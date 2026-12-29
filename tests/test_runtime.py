@@ -36,6 +36,22 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(runtime.UNIT.exists())
         self.assertFalse(runtime.ROOT.exists())
 
+    def test_missing_or_modified_a8_files_are_repaired_once(self):
+        runtime.select(True, Mock())
+        self.running.return_value = self.binary
+        base = runtime.ROOT / 'share/inputplumber'
+        for index, name in enumerate(runtime.A8_FILES):
+            path = base / name
+            if index:
+                path.write_bytes(b'damaged')
+            else:
+                path.unlink()
+        runtime.select(True, Mock())
+        for name, digest in runtime.A8_FILES.items():
+            self.assertEqual(hashlib.sha256((base / name).read_bytes()).hexdigest(), digest)
+        runtime.select(True, Mock())
+        self.assertEqual(self.restart.call_count, 2)
+
     def test_upgrade_hands_back_to_system(self):
         runtime.select(True, Mock())
         self.running.return_value = self.binary
@@ -80,3 +96,37 @@ class RuntimeTests(unittest.TestCase):
         self.running.return_value = Path('/opt/custom/inputplumber')
         self.assertEqual(runtime.select(True, Mock()), 'external')
         self.restart.assert_not_called()
+
+    def test_failed_owned_service_recovers_without_dbus(self):
+        runtime.select(True, Mock())
+        self.running.side_effect = FileNotFoundError()
+        self.run.side_effect = lambda *args: 'failed' if 'ActiveState' in args else '0'
+        discover = Mock(side_effect=AssertionError('no device yet'))
+        self.assertEqual(runtime.select(True, discover), 'fallback')
+        self.assertFalse(runtime.UNIT.exists())
+        self.run.assert_called_with('systemctl', 'restart', 'inputplumber.service')
+
+    def test_inactive_service_explicit_disable(self):
+        runtime.select(True, Mock())
+        self.running.side_effect = FileNotFoundError()
+        self.run.side_effect = lambda *args: 'inactive' if 'ActiveState' in args else '0'
+        self.assertEqual(runtime.select(False, Mock()), 'system')
+        self.assertFalse(runtime.UNIT.exists())
+        self.assertFalse(runtime.ROOT.exists())
+
+    def test_cleanup_keeps_unmarked_directory(self):
+        runtime.ROOT.mkdir()
+        runtime.remove_runtime()
+        self.assertTrue(runtime.ROOT.exists())
+
+    def test_starting_or_modified_service_is_left_alone(self):
+        runtime.select(True, Mock())
+        self.running.side_effect = FileNotFoundError()
+        self.run.side_effect = lambda *args: 'activating'
+        with self.assertRaisesRegex(runtime.SuiteError, 'interface_unavailable'):
+            runtime.select(True, Mock())
+        self.assertTrue(runtime.UNIT.exists())
+        runtime.UNIT.write_bytes(b'custom')
+        with self.assertRaises(ValueError):
+            runtime.select(False, Mock())
+        self.assertEqual(runtime.UNIT.read_bytes(), b'custom')

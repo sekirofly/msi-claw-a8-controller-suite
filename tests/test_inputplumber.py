@@ -59,6 +59,20 @@ class InputTests(unittest.TestCase):
     def reboot(self):
         self.ip = InputPlumber(Hardware(), self.path, self.bus)
 
+    def test_status_detects_mapping_change_in_single_read(self):
+        self.ip.reconcile({'M1': ['A']})
+        self.assertTrue(self.ip.status()['profile_matches'])
+        self.bus.profile['mapping'] = []
+        self.bus.calls.clear()
+        self.assertFalse(self.ip.status()['profile_matches'])
+        self.assertEqual(self.bus.calls, [('/compositeA8', 'GetProfileYaml')])
+
+    def test_unchanged_preferences_skip_disk_writes(self):
+        with patch('backend.inputplumber.atomic_json') as write:
+            self.reboot()
+            self.ip.set_enabled(True)
+            write.assert_not_called()
+
     def test_first_install_and_reboot_apply_without_snapshot(self):
         self.ip.reconcile({'M1': ['A']})
         self.assertEqual(self.bus.target, ['deck-uhid', 'keyboard', 'mouse'])

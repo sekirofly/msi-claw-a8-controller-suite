@@ -5,13 +5,13 @@ import {callable, definePlugin, routerHook} from '@decky/api';
 
 import {monitorGame} from './game-monitor';
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const route = '/msi-claw-a8-controller-suite';
 const t = (zh: string, en: string) => /^zh(?:[-_]|$)/i.test(navigator.language) ? zh : en;
 type Rules = Record<string, string[]>;
 type Entry = {name: string; rules: Rules; enabled?: boolean};
 type Config = {revision: number; default: Rules; games: Record<string, Entry>};
-type State = {config: Config; game: string | null; game_name: string; game_known?: boolean; applied: string | null; apply_error?: string;
+type State = {edit_error?:string|null; config: Config; game: string | null; game_name: string; game_known?: boolean; applied: string | null; apply_error?: string;
   managed: boolean; last_error?: string; call_log?: string[]; consistent?: boolean;
   pid?: number; started?: string;
   rumble_test?: {state: string; code?: string; detail?: string};
@@ -19,7 +19,7 @@ type State = {config: Config; game: string | null; game_name: string; game_known
   hardware_error?: string; inputplumber_error?: string; inputplumber?: {
     sources: string[]; profile: string; targets: string[]; capabilities?: string[]; version?: string | null; provider?: 'plugin' | 'system' | 'external' | 'fallback';
   }; can_test: boolean};
-type Result<T> = {ok: boolean; data: T; error?: string};
+type Result<T> = {ok: boolean; data: T; error?: string; update_failed?: boolean};
 const fetchState = callable<[], Result<State>>('get_state');
 let stateRead: Promise<Result<State>>|undefined;
 let stateRevision=0;
@@ -27,7 +27,13 @@ function invalidateState(){stateRevision++;stateRead=undefined;}
 function getState(): Promise<Result<State>> {
   if(stateRead)return stateRead;
   const revision=stateRevision;
-  const request:Promise<Result<State>>=fetchState().then(result=>revision===stateRevision?result:getState());stateRead=request;
+  const request:Promise<Result<State>>=fetchState().then(result=>{
+    if(result.update_failed){
+      updateStatus={...updateStatus,installError:t('上次更新失败，请检查网络后重试。','The last update failed. Check your connection and try again.')};
+      publishUpdate();
+    }
+    return revision===stateRevision?result:getState();
+  });stateRead=request;
   const clear=()=>{if(stateRead===request)stateRead=undefined;};
   void request.then(clear,clear);
   return request;
@@ -39,7 +45,7 @@ const testRumble = callable<[], Result<boolean>>('test_rumble');
 const manage = callable<[boolean], Result<State>>('set_management');
 const repairController = callable<[], Result<boolean>>('repair_controller');
 const maintenance = callable<[string, string?], Result<boolean>>('maintenance');
-const reportGame = callable<[string | null, string], Result<unknown>>('report_game');
+const reportGame = callable<[string | null, string], Result<{retry?:boolean}>>('report_game');
 type UpdateInfo = {current: string; latest: string; available: boolean};
 type UpdateFailure = {api: string; fallback: string};
 const fetchUpdate = callable<[], Result<UpdateInfo>&{failure?:UpdateFailure}>('check_update');
@@ -141,12 +147,15 @@ function useController() {
   const [state,setState] = useState<State>();
   const [error,setError] = useState('');
   const [busy,setBusy] = useState(false);
-  async function refresh() {
-    const r = await getState();
-    if (r.ok) setState(r.data); else setError(errorText(r.error));
+  const [readError,setReadError]=useState('');
+  function receive(r:Result<State>){
+    setReadError(r.ok?'':r.error||'operation_failed');
+    if(r.ok)setState(r.data);
+    else if(r.error==='config_corrupt')setState(undefined);
   }
+  async function refresh() {receive(await getState());}
   useEffect(() => {let active = true; const read = async () => {
-    try {const r = await getState(); if (active) {if(r.ok) setState(r.data); else setError(errorText(r.error));}}
+    try {const r = await getState(); if(active)receive(r);}
     catch(e) {if(active) setError(String(e));}
   }; const update=()=>{void read();};stateListeners.add(update);void read(); return () => {active=false;stateListeners.delete(update); void flushRumble().catch(() => {});};}, []);
   async function run(action: () => Promise<unknown>) {
@@ -155,7 +164,7 @@ function useController() {
     catch(e) {setError(String(e)); await refresh().catch(() => {});}
     finally {setBusy(false);}
   }
-  return {state,error,busy,run,refresh};
+  return {state,error:error||(readError?errorText(readError):''),corrupt:readError==='config_corrupt',busy,run,refresh};
 }
 type Controller = ReturnType<typeof useController>;
 const row = (text: string) => <PanelSectionRow key={text}><div style={{fontSize:13, overflowWrap:'anywhere'}}>{text}</div></PanelSectionRow>;
@@ -234,20 +243,22 @@ function confirmDanger(title: string, description: string, action: () => void, c
   handle = showModal(<DangerConfirm title={title} description={description} confirmLabel={confirmLabel}
     onCancel={close} onConfirm={()=>{close();action();}}/>);
 }
-function Feedback({c,showDisabled=false}: {c: Controller; showDisabled?: boolean}) {
+function Feedback({c,showDisabled=false,quick=false}: {c: Controller; showDisabled?: boolean;quick?:boolean}) {
   const s=c.state;
   const disabled=showDisabled && s && !s.managed && !s.apply_error;
   if(s && !c.error && !s.apply_error && !s.hardware_error && !disabled)return null;
-  return <PanelSection>
-    {c.error&&row(c.error)}
-    {!s&&row(t('正在读取…','Reading…'))}
+  const messages=<>
+    {c.error&&(!s?.apply_error||!c.error.includes(errorText(s.apply_error)))&&row(c.error)}
+    {c.corrupt&&row(t('请前往“维护与关于”清除配置并重新安装。','Open Maintenance & About to clear configurations and reinstall.'))}
+    {!s&&!c.error&&row(t('正在读取…','Reading…'))}
     {disabled&&row(t('管理已停用；修改可保存，启用后生效。','Management disabled; edits can be saved and apply when enabled.'))}
     {s?.apply_error && <>
-      {row((s.managed?t('尚未生效：','Not applied: '):t('系统默认尚未恢复：','System defaults not yet restored: '))+errorText(s.apply_error))}
+      {row((quick&&s.managed?'':s.managed?t('尚未生效：','Not applied: '):t('系统默认尚未恢复：','System defaults not yet restored: '))+errorText(s.apply_error))}
       <PanelSectionRow><ButtonItem layout="below" disabled={c.busy} onClick={()=>void c.run(()=>enqueue(()=>manage(s.managed)))}>{t('重试','Retry')}</ButtonItem></PanelSectionRow>
     </>}
-    {s?.hardware_error&&row(errorText(s.hardware_error))}
-  </PanelSection>;
+    {s?.hardware_error&&s.hardware_error!==s.apply_error&&row(errorText(s.hardware_error))}
+  </>;
+  return quick?messages:<PanelSection>{messages}</PanelSection>;
 }
 function RumblePanel({c,shared=true}: {c: Controller; shared?: boolean}) {
   const hw = c.state?.hardware;
@@ -408,7 +419,7 @@ function Editor({c,scope,name,onClose}: {c: Controller; scope: string; name: str
       <PanelSectionRow><ButtonItem layout="below" disabled={c.busy} onClick={()=>void c.run(async()=>{
         const r=await enqueue(()=>saveConfig(scope,name,rules,enabled,revision));
         setRevision(r.config.revision);setDirty(false);
-        if(r.apply_error) throw new Error(t('已保存，未生效：','Saved, not applied: ')+errorText(r.apply_error));
+        if(r.edit_error) throw new Error(t('已保存，未生效：','Saved, not applied: ')+errorText(r.edit_error));
         onClose();
       })}>{scope==='default'?t('保存默认按键','Save default buttons'):t('保存到：','Save to: ')+title}</ButtonItem></PanelSectionRow>
       <PanelSectionRow><ButtonItem layout="below" disabled={c.busy} onClick={close}>{t('返回','Back')}</ButtonItem></PanelSectionRow>
@@ -442,15 +453,16 @@ function QuickPanel() {
     :t('无法识别，保持当前配置','Unrecognized; keeping current configuration');
   return <><PanelSection><PanelSectionRow>
     <ButtonItem layout="below" onClick={()=>open()}>{t('打开设置','Open settings')}</ButtonItem>
-  </PanelSectionRow></PanelSection><Feedback c={c}/>{s&&<PanelSection>
+  </PanelSectionRow></PanelSection>{!s&&<Feedback c={c}/>}{s&&<PanelSection>
     {row(t('当前按键：','Current buttons: ')+current)}
     {row(t('游戏：','Game: ')+gameText)}
     {s.managed&&rules&&['M2','M1'].map(key=>row(buttonLabel(key)+' → '+outputLabel(key)))}
+    <Feedback c={c} quick/>
     <PanelSectionRow><ButtonItem layout="below" disabled={c.busy}
       onClick={()=>open(game??'default',game?s.game_name:t('默认按键','Default buttons'))}>
       {game?(s.config.games[game]?t('编辑本游戏专用按键','Edit this game’s custom buttons'):t('为本游戏创建专用按键','Create custom buttons for this game')):t('编辑默认按键','Edit default buttons')}
     </ButtonItem></PanelSectionRow>
-  </PanelSection>}<RumblePanel c={c}/><UpdatePanel/></>;
+  </PanelSection>}{s&&<RumblePanel c={c}/>}<UpdatePanel/></>;
 }
 
 function Settings({page}:{page:'configs'|'hardware'|'about'}) {
@@ -479,7 +491,32 @@ function Settings({page}:{page:'configs'|'hardware'|'about'}) {
 
   function openEditor(entry:{scope:string;name:string},origin=entry.scope){returnTo.current=origin;setEditing(entry);}
   function closeEditor(){setEditing(undefined);}
-  if(!s)return <Feedback c={c}/>;
+  const mode=MODES.find(item=>item.key===s?.hardware?.mode);
+  const controllerTargets=s?.inputplumber?.targets?.filter(id=>!['keyboard','mouse','touchscreen'].includes(id));
+  const maintenancePanel=(
+      <PanelSection title={t('安装与维护','Installation and maintenance')}>
+        {s&&row(t('震动消失时，先用“修复手柄”。手柄恢复连接后，请测试震动。','If rumble stops working, use Repair controller. Test rumble after the controller reconnects.'))}
+        {repairStatus==='running'&&row(t('正在修复，请等待手柄重新连接并应用配置。','Repair in progress. Wait for the controller to reconnect and settings to apply.'))}
+        {repairStatus==='done'&&row(t('手柄修复完成，请测试震动。','Controller repair complete. Test rumble to confirm.'))}
+        {maintenancePending&&row(t('正在维护，请等待 Decky 自动重启，暂时不要操作。','Maintenance in progress. Wait for Decky to restart; avoid operating the plugin.'))}
+        {maintenanceError&&row(maintenanceError)}
+        {s&&<PanelSectionRow><ButtonItem layout="below" disabled={c.busy||maintenancePending||updateState.updating} onClick={()=>confirm(
+          t('修复手柄？','Repair controller?'),
+          t('软件重置内置手柄并重新应用配置。手柄可能短暂断开，背键模式和震动强度可能回到设备默认值。','Reset the internal controller and reapply settings. Controllers may briefly disconnect. Back-button mode and rumble strengths may return to device defaults.'),
+          ()=>void repair())}>{t('修复手柄','Repair controller')}</ButtonItem></PanelSectionRow>}
+        {(['reinstall','uninstall'] as const).map(action=><PanelSectionRow key={action}><ButtonItem layout="below" disabled={c.busy||maintenancePending||updateState.updating} onClick={()=>confirmDanger(
+          action==='uninstall'?t('干净卸载插件','Clean uninstall'):t('清除配置并重新安装','Clear configurations and reinstall'),
+          action==='uninstall'?t('将删除默认按键和全部游戏专用方案，恢复系统默认并卸载。请等待 Decky 自动重启。','Delete default mappings and all game-specific configurations, restore system defaults and uninstall. Wait for Decky to restart.'):
+            t('将删除默认按键和全部游戏专用方案。','Deletes default mappings and all game-specific configurations.')+' '+
+            t('随后软件重置内置手柄，背键模式和震动强度可能回到设备默认值。Decky 自动重启后，请保存工作并重启掌机，完成手柄恢复。','Then reset the internal controller; hardware mode and rumble strengths may return to device defaults. After Decky restarts, save work and reboot the handheld to complete recovery.'),
+          ()=>void startMaintenance(action),action==='uninstall'?t('卸载','Uninstall'):t('清除并重装','Clear and reinstall'))}>
+          {action==='uninstall'?t('干净卸载','Clean uninstall'):t('清除配置并重新安装','Clear configurations and reinstall')}
+        </ButtonItem></PanelSectionRow>)}
+      </PanelSection>
+  );
+  if(!s)return <><Feedback c={c}/>{c.corrupt&&page==='about'&&<>
+    <UpdatePanel disabled={maintenancePending||c.busy}/>{maintenancePanel}
+  </>}</>;
   if(editing)return <><Feedback c={c} showDisabled/><Editor key={editing.scope} c={c} {...editing} onClose={closeEditor}/></>;
   return <><Feedback c={c} showDisabled={page==='configs'}/>
     {page==='configs'&&<>
@@ -524,8 +561,7 @@ function Settings({page}:{page:'configs'|'hardware'|'about'}) {
             : t('管理已启用','Management enabled')
           : t('管理已停用','Management disabled'))}
         {row(t('映射仅适用于 A8 内置手柄。切换 InputPlumber 时，手柄可能短暂断开。','Mappings apply only to the A8. Switching InputPlumber may briefly disconnect controllers.'))}
-        {s.inputplumber_error&&row(errorText(s.inputplumber_error))}
-        {s.managed&&s.consistent===false&&row(t('检测到手柄的实际输出与套件期望不一致（可能被外部重置）。点“重试”重新应用，不会自动改写。','The controller output differs from what this suite expects, possibly after an external reset. Use Retry to re-apply; nothing is rewritten automatically.'))}
+        {s.inputplumber_error&&!s.apply_error&&s.inputplumber_error!==s.hardware_error&&row(errorText(s.inputplumber_error))}
         <PanelSectionRow><ButtonItem layout="below" disabled={c.busy} onClick={()=>{
           if(!s.managed){void c.run(()=>enqueue(()=>manage(true)));return;}
           confirm(t('恢复系统默认并停用管理？','Restore system defaults and disable management?'),
@@ -533,33 +569,18 @@ function Settings({page}:{page:'configs'|'hardware'|'about'}) {
             ()=>void c.run(()=>enqueue(()=>manage(false))));
         }}>{s.managed?t('恢复系统默认并停用','Restore system defaults and disable'):t('启用管理','Enable management')}</ButtonItem></PanelSectionRow>
       </PanelSection>
-      <PanelSection title={t('安装与维护','Installation and maintenance')}>
-        {row(t('震动消失时，先用“修复手柄”。手柄恢复连接后，请测试震动。','If rumble stops working, use Repair controller. Test rumble after the controller reconnects.'))}
-        {repairStatus==='running'&&row(t('正在修复，请等待手柄重新连接并应用配置。','Repair in progress. Wait for the controller to reconnect and settings to apply.'))}
-        {repairStatus==='done'&&row(t('手柄修复完成，请测试震动。','Controller repair complete. Test rumble to confirm.'))}
-        {maintenancePending&&row(t('正在维护，请等待 Decky 自动重启，暂时不要操作。','Maintenance in progress. Wait for Decky to restart; avoid operating the plugin.'))}
-        {maintenanceError&&row(maintenanceError)}
-        <PanelSectionRow><ButtonItem layout="below" disabled={c.busy||maintenancePending||updateState.updating} onClick={()=>confirm(
-          t('修复手柄？','Repair controller?'),
-          t('软件重置内置手柄并重新应用配置。手柄可能短暂断开，背键模式和震动强度可能回到设备默认值。','Reset the internal controller and reapply settings. Controllers may briefly disconnect. Back-button mode and rumble strengths may return to device defaults.'),
-          ()=>void repair())}>{t('修复手柄','Repair controller')}</ButtonItem></PanelSectionRow>
-        {(['reinstall','uninstall'] as const).map(action=><PanelSectionRow key={action}><ButtonItem layout="below" disabled={c.busy||maintenancePending||updateState.updating} onClick={()=>confirm(
-          action==='uninstall'?t('干净卸载插件','Clean uninstall'):t('清除配置并重新安装','Clear configurations and reinstall'),
-          action==='uninstall'?t('卸载前恢复系统默认。确认后请等待 Decky 自动重启。','Restore system defaults before removal. After confirming, wait for Decky to restart.'):
-            t('将删除默认按键和全部游戏专用方案。','Deletes default mappings and all game-specific configurations.')+' '+
-            t('随后软件重置内置手柄，背键模式和震动强度可能回到设备默认值。Decky 自动重启后，请保存工作并重启掌机，完成手柄恢复。','Then reset the internal controller; hardware mode and rumble strengths may return to device defaults. After Decky restarts, save work and reboot the handheld to complete recovery.'),
-          ()=>void startMaintenance(action))}>
-          {action==='uninstall'?t('干净卸载','Clean uninstall'):t('清除配置并重新安装','Clear configurations and reinstall')}
-        </ButtonItem></PanelSectionRow>)}
-      </PanelSection>
+      {maintenancePanel}
       <PanelSection title={t('诊断信息','Diagnostics')}>
         {s.inputplumber?.version&&row('InputPlumber '+s.inputplumber.version+' · '+(
           s.inputplumber.provider==='plugin'?t('插件提供','Bundled'):
           s.inputplumber.provider==='system'?t('系统提供','System'):
-          s.inputplumber.provider==='fallback'?t('切换失败','Switch failed'):t('外部服务','External')))}
+          s.inputplumber.provider==='fallback'?t('切换失败','Switch failed'):s.inputplumber.provider==='external'?t('外部服务','External'):t('来源未知','Unknown source')))}
+        {row(t('手柄输出：','Controller output: ')+(controllerTargets?.map(id=>id==='deck-uhid'?'Steam Deck':id).join(' / ')||'—'))}
+        {row(t('按键配置：','Mappings: ')+(!s.managed?t('管理已停用','Management disabled'):s.consistent&&s.applied?t('已生效','Applied'):t('尚未生效','Not applied')))}
+        {row(t('游戏检测：','Game detection: ')+(gameTrackingMode==='events'?t('事件监听','Events'):gameTrackingMode==='compatibility-5s'?t('兼容模式（5 秒）','Compatibility (5 s)'):t('初始化中','Initializing')))}
+        {s.hardware&&row(t('背键模式：','Back-button mode: ')+(mode?t(mode.zh,mode.en):s.hardware.mode))}
         <PanelSectionRow><ButtonItem layout="below" disabled={c.busy} onClick={()=>void c.run(async()=>{})}>{t('刷新诊断','Refresh diagnostics')}</ButtonItem></PanelSectionRow>
         {s.last_error&&row(t('最近的后端错误：','Last backend error: ')+s.last_error)}
-        {row(JSON.stringify({game_tracking:gameTrackingMode,pid:s.pid, started:s.started, managed:s.managed, consistent:s.consistent, hardware:s.hardware, hardware_error:s.hardware_error, inputplumber:s.inputplumber, inputplumber_error:s.inputplumber_error, can_test:s.can_test, rumble_test:s.rumble_test, last_error:s.last_error, call_log:s.call_log},null,2))}
       </PanelSection>
     </>}
   </>;

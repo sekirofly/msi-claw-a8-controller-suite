@@ -15,7 +15,7 @@ import urllib.error
 import time
 import zipfile
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 REPO = "https://github.com/sekirofly/msi-claw-a8-controller-suite"
 NAME = "MSI Claw A8 Controller Suite"
 FOLDER = "msi-claw-a8-controller-suite"
@@ -142,6 +142,22 @@ def preserve_legacy_backup(home):
     backup.chmod(0o600)
 
 
+def management_bytes(home):
+    path = home / 'settings' / FOLDER / 'management.json'
+    if not path.exists():
+        return None
+    try:
+        data = path.read_bytes()
+        value = json.loads(data.decode('utf-8'))
+        if (isinstance(value, dict) and type(value.get('enabled')) is bool
+                and type(value.get('restore_pending', False)) is bool):
+            return data
+    except ValueError:
+        pass
+    # Invalid intent must never implicitly enable management.
+    return b'{"enabled":false,"restore_pending":true}'
+
+
 def restore_before_removal(home, staged=None, skip=False):
     """Uninstall returns the verified embedded A8 to installed system defaults."""
     if skip:
@@ -153,8 +169,11 @@ def restore_before_removal(home, staged=None, skip=False):
         return
     if not helper.is_file():
         raise ValueError('System-default recovery helper missing; installation preserved')
-    result = subprocess.run(['python3', str(helper), '--settings-dir', str(home / 'settings' / FOLDER)],
-                            capture_output=True, text=True, timeout=90)
+    # The helper only needs a writable preference sink. Keep original files
+    # intact until system defaults have actually been restored.
+    with tempfile.TemporaryDirectory() as settings:
+        result = subprocess.run(['python3', str(helper), '--settings-dir', settings],
+                                capture_output=True, text=True, timeout=90)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or 'Recovery failed').strip()
         raise ValueError('System defaults were not restored; installation preserved. ' + detail[-800:])
@@ -184,9 +203,9 @@ def transact(home, action, staged=None, skip_restore=False, reset_controller=Fal
         if action == 'uninstall':
             restore_before_removal(home, staged, skip=skip_restore)
         if action == 'reinstall':
-            preference = home / 'settings' / FOLDER / 'management.json'
-            if preference.exists():
-                retained['management.json'] = preference.read_bytes()
+            preference = management_bytes(home)
+            if preference is not None:
+                retained['management.json'] = preference
         for index, path in enumerate(paths):
             if path.exists():
                 saved = backup / str(index)

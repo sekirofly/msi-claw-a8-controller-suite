@@ -6,6 +6,8 @@ import argparse
 import re
 import installer
 
+UPDATE_FAILED = Path('/run/msi-claw-a8-controller-suite-update-failed')
+
 def run(argv=None):
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('--update-version')
@@ -26,6 +28,13 @@ def run(argv=None):
             # rollback flow to the release the user explicitly confirmed.
             installer.VERSION = version
         installer.main(remaining)
+    except Exception:
+        if options.update_version:
+            try:
+                UPDATE_FAILED.touch()
+            except OSError:
+                pass  # Never mask the installer error or prevent Decky restart.
+        raise
     finally:
         installer.VERSION = original
 
